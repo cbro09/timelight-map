@@ -15,8 +15,8 @@ Set it up on the game's settings page (Settings > Mods > TimeLight Map), with ho
 Shift+N big map, `=` / `-` zoom), in a small config file, or in the game's console (`topcam ...`).
 The default Medium preset draws the 3D view up to 15 times per second. The overlay updates every frame. See the [changelog](CHANGELOG.md) for details.
 
-- **Download:** [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3839458940), [Nexus Mods](https://www.nexusmods.com/kenshi/mods/2285), or the zip under [Releases](../../releases)
-- **Needs:** [MeitouClient](https://github.com/VlcekM/MeitouClient) 0.28.x, 0.29.x or 0.30.x. On MeitouClient 0.22.x use
+- **Download:** [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3839458940) or the zip under [Releases](../../releases)
+- **Needs:** [MeitouClient](https://github.com/VlcekM/MeitouClient) 0.28.x through 0.43.x (tested on official stable 0.43.3, `>=0.28.0 <0.44.0`). On MeitouClient 0.27.0 use [1.11.1](../../releases/tag/v1.11.1), on 0.22.x use
   [1.4.0](../../releases/tag/v1.4.0), on 0.21.x use [1.3.1](../../releases/tag/v1.3.1), on 0.20.x use
   [1.3.0](../../releases/tag/v1.3.0), on 0.19.x use [1.1.0](../../releases/tag/v1.1.0), on 0.17.x use
   [1.0.0](../../releases/tag/v1.0.0). It does not run on stock Kenshi or RE_Kenshi.
@@ -25,6 +25,6 @@ The default Medium preset draws the 3D view up to 15 times per second. The overl
 - **Building from source:** [BUILDING.txt](BUILDING.txt)
 - **License:** GPL-3.0-or-later ([LICENSE](LICENSE)). Uses Harmony (MIT), shipped with MeitouClient.
 
-Built by the Kenshi Live Show team. Feedback and feature requests: open an issue, or comment on the Nexus page.
+Built by the Kenshi Live Show team (AI-assisted coding and tooling, beta / work in progress). Bug reports and feedback: [MeitouClient Modding Discord](https://discord.gg/uz6HxCxSWx) or open a GitHub issue.
 
 Kenshi Live Show: a brutal Kenshi crew with dark anime vibes, live 24/7 on [Twitch](https://twitch.tv/beepistoostrong) · [YouTube](https://www.youtube.com/@BeepIsTooStrong) · [Kick](https://kick.com/beepistoostrong) · [Rumble](https://rumble.com/user/BeepIsTooStrong) | @BeepIsTooStrong

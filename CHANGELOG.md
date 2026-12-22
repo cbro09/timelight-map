@@ -2,6 +2,11 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.12.1 (2026-12-19)
+
+- **Hidden-HUD label fix for MeitouClient 0.37.0 / 0.38.0 (`Entry.cs`, `Marks.cs`).** Starting in MeitouClient 0.37.0, `PlayerInterface.DrawSpeechOnly` skips `SpeechBubbles.AddSpeech` when the HUD is hidden unless `speech=true` (photo mode), while still calling `UiHost.ArrangeHudHidden`. Added a guarded postfix on `UiHost.ArrangeHudHidden` (paired with `DrawSpeechOnly` prefix/finalizer deduplication) so squad names, place names, scale bar text, and the compass `N` continue rendering inside their pills when `hidewithui = off`, without doubling labels when `SpeechBubbles.AddSpeech` runs.
+- Updated `meitou.json` `gameVersion` range to `>=0.28.0 <0.39.0`.
+
 ## 1.12.0
 
 - Map updates highlight one event at a time. Auto gives priority to downed squad members, fights and stealth alerts. Cycle includes everyday reports even during a fight. Use Settings > Mods > TimeLight Map or "topcam context auto|cycle|next|off".

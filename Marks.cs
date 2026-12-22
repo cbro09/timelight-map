@@ -2508,6 +2508,11 @@ namespace TimeLightMap
         public static bool ClipOn = true;
         public static string ClipError;
         public static long Dropped, Trimmed;
+        static bool _labelsAddedThisSpeechOnly;
+
+        // PlayerInterface.DrawSpeechOnly(...)
+        public static void DrawSpeechOnlyPrefix() => _labelsAddedThisSpeechOnly = false;
+        public static void DrawSpeechOnlyFinalizer() => _labelsAddedThisSpeechOnly = false;
 
         // every patched adder has the shape (List<UiControl> controls): the prefix notes where its controls will begin
         public static void CountPrefix(List<UiControl> controls, out int __state) => __state = controls != null ? controls.Count : 0;
@@ -2518,6 +2523,19 @@ namespace TimeLightMap
             if (controls == null) return;
             ClipAdded(controls, __state);
             Marks.AddLabels(controls);
+            _labelsAddedThisSpeechOnly = true;
+        }
+
+        // UiHost.ArrangeHudHidden(UiMode mode, int width, int height)
+        public static void ArrangeHudHiddenPostfix(ref IReadOnlyList<UiControl> __result)
+        {
+            if (_labelsAddedThisSpeechOnly) return;
+            List<UiControl> list = __result as List<UiControl>
+                ?? (__result != null ? new List<UiControl>(__result) : new List<UiControl>());
+            int before = list.Count;
+            Marks.AddLabels(list);
+            if (list.Count > before && !ReferenceEquals(list, __result))
+                __result = list;
         }
 
         public static void ClipPostfix(List<UiControl> controls, int __state)

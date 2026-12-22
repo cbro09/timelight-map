@@ -127,6 +127,27 @@ namespace TimeLightMap
                     new HarmonyMethod(typeof(MapHud), nameof(MapHud.SpeechPostfix)), null, null);
             });
 
+            // MeitouClient 0.37.0+: when the HUD is hidden (F7 / hud hide), DrawSpeechOnly skips SpeechBubbles.AddSpeech unless
+            // speech=true (photo mode), while always calling UiHost.ArrangeHudHidden. Patch both so map labels still draw when
+            // hidewithui is off, without doubling labels when SpeechBubbles.AddSpeech did run.
+            Try("UiHost.ArrangeHudHidden (map texts with HUD hidden)", () =>
+            {
+                var uiHostType = AccessTools.TypeByName("Meitou.Game.Ui.UiHost");
+                var arrangeHidden = uiHostType != null ? AccessTools.Method(uiHostType, "ArrangeHudHidden") : null;
+                if (arrangeHidden == null) return;
+                var playerType = AccessTools.TypeByName("Meitou.Game.PlayerInterface");
+                var drawSpeechOnly = playerType != null ? AccessTools.Method(playerType, "DrawSpeechOnly") : null;
+                if (drawSpeechOnly != null)
+                {
+                    harmony.Patch(drawSpeechOnly,
+                        new HarmonyMethod(typeof(MapHud), nameof(MapHud.DrawSpeechOnlyPrefix)),
+                        null, null,
+                        new HarmonyMethod(typeof(MapHud), nameof(MapHud.DrawSpeechOnlyFinalizer)));
+                }
+                harmony.Patch(arrangeHidden, null,
+                    new HarmonyMethod(typeof(MapHud), nameof(MapHud.ArrangeHudHiddenPostfix)), null, null);
+            });
+
             // The map's hotkeys: the keys the game leaves (after the console, the windows and the interface took theirs).
             Try("GameLoop.GameKey (the map's hotkeys)", HotkeyPatch.Apply(harmony));
 

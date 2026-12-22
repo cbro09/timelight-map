@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using Meitou.Game;
 using Meitou.Game.Rendering.Frame;
@@ -127,7 +128,14 @@ namespace TimeLightMap
         static WorldRenderOptions _mainOptions;
         static long _lightFrame = -1, _frame;
         static FieldInfo _adaptedField, _runnerHostField;
+        static Func<object, GameHost> _runnerHostGetter;
+        static Func<PostProcess, object> _adaptedGetter;
         static bool _adaptedTried, _runnerHostTried;
+        static Meitou.Simulation.WorldSnapshot _lastCombatSnap;
+        static int _lastCombatPackCount = -1, _lastCombatPackSquad = -1;
+        static double _lastCombatPackSpread = double.NaN;
+        static bool _lastCombatActive;
+        static double _lastCombatOutSpread = -1;
         static MapView _drawn;                      // the view of the picture in the target
         static bool _moving, _wasHidden;
         static bool _angleGlide;                    // an angle moved in this frame's step
@@ -144,7 +152,12 @@ namespace TimeLightMap
         public static double LastDrawMs, LastBlitMs;
         public static long Draws;
         public static string Error;
-        public static string LastView = "";
+        static double _lastViewCx, _lastViewCz, _lastViewSpan;
+        static bool _hasLastView;
+        static string _lastViewCache = "";
+        public static string LastView => !_hasLastView
+            ? ""
+            : (_lastViewCache ??= string.Create(CultureInfo.InvariantCulture, $"{_lastViewCx:0.#},{_lastViewCz:0.#},{_lastViewSpan:0.#}"));
         public static GameHost Host;
 
         // Harmony prefix on TerrainRenderer.Draw: the main view's call (not the reflection's, not ours) carries the frame's light.
@@ -168,12 +181,14 @@ namespace TimeLightMap
                     if (f.FieldType == typeof(GameHost))
                     {
                         _runnerHostField = f;
+                        _runnerHostGetter = CompileFieldGetter<object, GameHost>(f);
                         break;
                     }
                 }
                 if (_runnerHostField == null) Log.Error("topcam: WorldFrameRunner has no GameHost field");
             }
-            if (_runnerHostField?.GetValue(__instance) is GameHost host)
+            GameHost host = _runnerHostGetter != null ? _runnerHostGetter(__instance) : (_runnerHostField?.GetValue(__instance) as GameHost);
+            if (host != null)
                 DrawFramePostfix(host, width, height);
         }
 
@@ -547,6 +562,17 @@ namespace TimeLightMap
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static void ReadCombatState(GameHost host, out bool active, out double combatSpread)
         {
+            var snap = host?.Session?.CurrentSnapshot;
+            if (snap != null && ReferenceEquals(snap, _lastCombatSnap)
+                && _lastCombatPackCount == Pack.Count
+                && _lastCombatPackSquad == Pack.Squad
+                && _lastCombatPackSpread == Pack.Spread)
+            {
+                active = _lastCombatActive;
+                combatSpread = _lastCombatOutSpread;
+                return;
+            }
+
             active = false;
             combatSpread = Pack.HasCentre ? Pack.Spread : -1;
             try
@@ -563,7 +589,7 @@ namespace TimeLightMap
                         if (chars.IsAlive(c.Id) && chars.Cold(c.Id.Slot)?.InCombat == true) { active = true; break; }
                     }
                 }
-                var all = session?.CurrentSnapshot?.Characters;
+                var all = snap?.Characters;
                 if (all != null)
                 {
                     const double nearFightUnits = 800.0; // 80 m
@@ -584,6 +610,15 @@ namespace TimeLightMap
                             }
                         }
                     }
+                }
+                if (snap != null)
+                {
+                    _lastCombatSnap = snap;
+                    _lastCombatPackCount = Pack.Count;
+                    _lastCombatPackSquad = Pack.Squad;
+                    _lastCombatPackSpread = Pack.Spread;
+                    _lastCombatActive = active;
+                    _lastCombatOutSpread = combatSpread;
                 }
             }
             catch { }
@@ -752,7 +787,11 @@ namespace TimeLightMap
             // objects are streamed around the main camera and switch to their distant stand-ins 12000 units from the eye they
             // are drawn for: an eye higher than that would draw none of them, so theirs stays low at wide spans
             var objectEye = Wide ? centre - forward * MathF.Min(lodHeight, ObjectEyeHeight) : eye;
-            LastView = string.Create(CultureInfo.InvariantCulture, $"{v.Cx:0.#},{v.Cz:0.#},{v.Span:0.#}");
+            _lastViewCx = v.Cx;
+            _lastViewCz = v.Cz;
+            _lastViewSpan = v.Span;
+            _hasLastView = true;
+            _lastViewCache = null;
 
             var light = NoFog ? _light with { FogDistance = 1e7f } : _light;
             var main = _mainOptions;
@@ -762,7 +801,11 @@ namespace TimeLightMap
             Options.Water = main.Water;
             Options.Wireframe = 0;
             Options.Debug = 0;
-            Options.TerrainPixelError = main.TerrainPixelError;
+            // Compact minimap targets (e.g. VR wrist 256px) need fewer terrain triangles for the same visual acuity.
+            bool compactTarget = _width <= 384;
+            Options.TerrainPixelError = compactTarget
+                ? MathF.Max(main.TerrainPixelError, main.TerrainPixelError * 2.0f)
+                : main.TerrainPixelError;
             Options.TerrainPixelScale = _height * lodHeight / spanZ;   // pixels per unit at the detail point = height / spanZ
             // the textured ground gives way to the flat far colour between 0.8 and 1 of this distance from the eye: at wide
             // spans the eye is further than the game's 30000 from all of the picture
@@ -832,6 +875,7 @@ namespace TimeLightMap
                     objSaved = true;
                     objects.MirrorCull = null;
                     objects.AllFloors = true;   // whole buildings with their roofs, whatever floor the main view shows
+                    if (compactTarget) objects.LodBias = MathF.Max(objBias, 1.8f);
                     objects.Draw(vp, objectEye, frustum, Options, light.SunDirection, light.FogColour, light.FogDistance, terrain);
                 }
 
@@ -839,7 +883,9 @@ namespace TimeLightMap
                     foliage.Draw(vp, eye, frustum, Options, light.SunDirection, light.FogColour, light.FogDistance, terrain, false,
                         MathF.Max(span, 1500f) + cosPitch * lodHeight);
 
-                if (Layers.Contains('c') && gpu.Characters is { } characters && !(Wide && span > CharacterSpan))
+                // Skip skinned characters when they project sub-pixel (Marks already draws crisp character indicators).
+                bool subPixelChars = _width > 0 && span > 0f && (_width / span) < 0.25f;
+                if (Layers.Contains('c') && gpu.Characters is { } characters && !subPixelChars && !(Wide && span > CharacterSpan))
                 {
                     var fogCull = characters.FogCull;
                     var interior = characters.InteriorObjects;
@@ -1208,6 +1254,20 @@ namespace TimeLightMap
 
         /// <summary>PostProcess._adaptB (private): the 1 x 1 RG32F texture the composite reads its exposure from; null when
         /// there is none (then the plain exposure is used).</summary>
+        static Func<TObj, TField> CompileFieldGetter<TObj, TField>(FieldInfo fi)
+        {
+            var decl = fi.DeclaringType;
+            var dm = new DynamicMethod("TopCam_Get_" + decl.Name + "_" + fi.Name, typeof(TField), new[] { typeof(TObj) }, decl, skipVisibility: true);
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            if (typeof(TObj) != decl) il.Emit(OpCodes.Castclass, decl);
+            il.Emit(OpCodes.Ldfld, fi);
+            if (typeof(TField) != fi.FieldType && typeof(TField) != typeof(object))
+                il.Emit(OpCodes.Castclass, typeof(TField));
+            il.Emit(OpCodes.Ret);
+            return (Func<TObj, TField>)dm.CreateDelegate(typeof(Func<TObj, TField>));
+        }
+
         static GpuTexture Adapted(PostProcess post)
         {
             if (post == null || post.AutoExposure == null) return null;
@@ -1216,8 +1276,10 @@ namespace TimeLightMap
                 _adaptedTried = true;
                 _adaptedField = typeof(PostProcess).GetField("_adaptB", BindingFlags.Instance | BindingFlags.NonPublic);
                 if (_adaptedField == null) Log.Error("topcam: no PostProcess._adaptB; exposure is the plain setting (use 'topcam exposure <x>')");
+                else _adaptedGetter = CompileFieldGetter<PostProcess, object>(_adaptedField);
             }
-            return (_adaptedField?.GetValue(post) as PostProcess.Target2D)?.Texture;
+            var target = _adaptedGetter != null ? _adaptedGetter(post) : _adaptedField?.GetValue(post);
+            return (target as PostProcess.Target2D)?.Texture;
         }
 
         // ---- commands ----
