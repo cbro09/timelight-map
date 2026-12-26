@@ -2,6 +2,11 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.13.1 (2026-12-26)
+
+- **Open-ended `gameVersion` (`>=0.28.0`) for survival across future MeitouClient updates:** Removed the upper `<0.52.0` cap after verifying binary compatibility and all reflection/Harmony targets against official stable **MeitouClient 0.52.0**.
+- **Defensive patch hardening (`Entry.cs`, `MapInput.cs`):** Guarded `Initialize` and `DevConsole.Execute` with explicit null-checks and `try/catch`, and split `UiScroll` hover wheel zoom from mouse drag hooks so a future signature change in one input method logs a warning and disables only that hook without affecting the rest of the minimap.
+
 ## 1.13.0 (2026-12-26)
 
 - **Free placement click-and-drag repositioning and `Lock position` toggle (`MapInput.cs`, `MapPrefs.cs`, `Settings.cs`, `Commands.cs`, `TopCam.cs`).** With `corner = free`, drag the minimap directly with the left mouse button to reposition it on screen. Added the `Lock position` setting (`topcam lock [on|off]`, `lock = on|off` in `timelight-map.cfg`) to prevent accidental dragging. `FreeRect` is saved in `UserConfig.ModSettings`, and adjusting the `Size` slider in free mode resizes the map around its center.

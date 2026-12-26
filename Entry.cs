@@ -26,9 +26,16 @@ namespace TimeLightMap
     {
         public void Initialize(ModContext context)
         {
+            if (context == null) return;
             Log.Bind(context.Id);
             try { StartOptions(context); } catch (Exception e) { Log.Error("the map's options were not read: " + e.Message); }
-            Patches.Apply(context.Harmony, context.Id);
+            if (context.Harmony == null)
+            {
+                Log.Error("ModContext.Harmony is null; map hooks skipped");
+                return;
+            }
+            try { Patches.Apply(context.Harmony, context.Id); }
+            catch (Exception e) { Log.Error("map patch setup failed: " + e.GetType().Name + ": " + e.Message); }
         }
 
         // Never inlined: the options name internal game types, so a refused type would fail in here, inside the caller's try.
@@ -103,9 +110,12 @@ namespace TimeLightMap
             }
 
             // The 'topcam' console command, registered on every DevConsole the first time it runs a line.
-            Try("DevConsole.Execute (the topcam command)", () => harmony.Patch(
-                AccessTools.Method(typeof(DevConsole), nameof(DevConsole.Execute), new[] { typeof(string) }),
-                new HarmonyMethod(typeof(Commands), nameof(Commands.ExecutePrefix)), null, null, null));
+            Try("DevConsole.Execute (the topcam command)", () =>
+            {
+                var m = AccessTools.Method(typeof(DevConsole), nameof(DevConsole.Execute), new[] { typeof(string) })
+                        ?? throw new MissingMethodException("DevConsole.Execute(string)");
+                harmony.Patch(m, new HarmonyMethod(typeof(Commands), nameof(Commands.ExecutePrefix)), null, null, null);
+            });
 
             // The picture: the frame's light from the main terrain draw, the drawing after the world frame.
             bool topCamOk = false;
@@ -151,8 +161,9 @@ namespace TimeLightMap
             // The map's hotkeys: the keys the game leaves (after the console, the windows and the interface took theirs).
             Try("GameLoop.GameKey (the map's hotkeys)", HotkeyPatch.Apply(harmony));
 
-            // Free-placement click-and-drag and hover mouse wheel zoom on the minimap.
-            Try("PlayerInterface mouse (free drag and hover wheel zoom)", MapInputPatch.Apply(harmony));
+            // Free-placement click-and-drag and hover mouse wheel zoom on the minimap (isolated so one signature change cannot disable the other).
+            Try("PlayerInterface.UiScroll (hover wheel zoom)", MapInputPatch.ApplyScroll(harmony));
+            Try("PlayerInterface mouse drag (free drag)", MapInputPatch.ApplyDrag(harmony));
 
             // The game's own world-anchored HUD pieces stay off the map rectangle (name tags, task bars, item labels, damage numbers).
             foreach (var (typeName, method) in new[]

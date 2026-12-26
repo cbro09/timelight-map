@@ -136,12 +136,19 @@ namespace TimeLightMap
     /// <summary>Harmony patches for minimap drag and hover mouse wheel zoom on PlayerInterface.</summary>
     internal static class MapInputPatch
     {
-        public static Action Apply(Harmony harmony) => () =>
+        public static Action ApplyScroll(Harmony harmony) => () =>
         {
             var playerType = AccessTools.TypeByName("Meitou.Game.PlayerInterface")
                              ?? throw new MissingMemberException("Meitou.Game.PlayerInterface");
             var uiScroll = AccessTools.Method(playerType, "UiScroll", new[] { typeof(Vector2), typeof(float) })
                            ?? throw new MissingMethodException(playerType.FullName, "UiScroll");
+            harmony.Patch(uiScroll, null, new HarmonyMethod(typeof(MapInput), nameof(MapInput.UiScrollPostfix)), null, null);
+        };
+
+        public static Action ApplyDrag(Harmony harmony) => () =>
+        {
+            var playerType = AccessTools.TypeByName("Meitou.Game.PlayerInterface")
+                             ?? throw new MissingMemberException("Meitou.Game.PlayerInterface");
             var mouseDown = AccessTools.Method(playerType, "MouseDown", new[] { typeof(MouseButton), typeof(Vector2), typeof(bool), typeof(bool), typeof(bool) })
                             ?? throw new MissingMethodException(playerType.FullName, "MouseDown");
             var mouseMove = AccessTools.Method(playerType, "MouseMove", new[] { typeof(Vector2) })
@@ -149,10 +156,15 @@ namespace TimeLightMap
             var mouseUp = AccessTools.Method(playerType, "MouseUp", new[] { typeof(MouseButton), typeof(Vector2), typeof(bool) })
                           ?? throw new MissingMethodException(playerType.FullName, "MouseUp");
 
-            harmony.Patch(uiScroll, null, new HarmonyMethod(typeof(MapInput), nameof(MapInput.UiScrollPostfix)), null, null);
             harmony.Patch(mouseDown, new HarmonyMethod(typeof(MapInput), nameof(MapInput.MouseDownPrefix)), null, null, null);
             harmony.Patch(mouseMove, new HarmonyMethod(typeof(MapInput), nameof(MapInput.MouseMovePrefix)), null, null, null);
             harmony.Patch(mouseUp, new HarmonyMethod(typeof(MapInput), nameof(MapInput.MouseUpPrefix)), null, null, null);
+        };
+
+        public static Action Apply(Harmony harmony) => () =>
+        {
+            ApplyScroll(harmony)();
+            ApplyDrag(harmony)();
         };
     }
 }
