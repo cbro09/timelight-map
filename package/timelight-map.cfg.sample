@@ -6,6 +6,7 @@ corner = top-right      # top-left | top-right | bottom-left | bottom-right | fr
 size = medium           # small | medium | large | the map's height as a percent of the window's (10..60)
 margin = 24             # pixels from the window's edges (0..400)
 rect = 24 24 480 336    # x y w h in window pixels, used only with corner = free
+lock = off              # on: prevent dragging the map when corner = free
 shape = square          # square | round
 frame = off             # on: a thin frame round the map
 combatglow = on         # on: soft red glow around the map rim during combat and action
@@ -15,6 +16,7 @@ minzoom = 50            # closest metres across when your group is huddled toget
 autozoom = on           # on: zooms in closer when your followed group is close together, out as they spread
 combatzoom = on         # on: smoothly zooms in closer during a close grouped fight and eases back out afterward
 combatminzoom = 45      # closest metres across during a close grouped fight (with combatzoom on; 10..500)
+wheelzoom = on          # on: scroll the mouse wheel while hovering over the map to zoom in and out
 pitch = 90              # 90 looks straight down; lower, down to 35: tilted, heights show
 yaw = 0                 # the map's turn: 0 north up, 90 east up (0..360)
 alpha = 1               # the map's strength: 1 solid, 0.5 half see-through (0..1)

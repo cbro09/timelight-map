@@ -40,8 +40,11 @@ namespace TimeLightMap
         [Setting("Map", Hint = "The 3D map on screen (the toggle key below switches it too)")]
         public bool Map { get; set; } = true;
 
-        [Setting("Corner", Hint = "Where the map sits; free: where the config file's rect puts it", Options = new[] { "top-left", "top-right", "bottom-left", "bottom-right", "free" })]
+        [Setting("Corner", Hint = "Where the map sits; free: left-click and drag the map anywhere on screen (use Lock position to pin it)", Options = new[] { "top-left", "top-right", "bottom-left", "bottom-right", "free" })]
         public string Corner { get; set; } = "top-right";
+
+        [Setting("Lock position", Hint = "Prevent dragging the map when Corner is set to free")]
+        public bool LockPosition { get; set; } = false;
 
         [Setting("Size", Hint = "The map's height, percent of the window's", Min = 10, Max = 60, Step = 1)]
         public float Size { get; set; } = 34.6f;
@@ -73,6 +76,9 @@ namespace TimeLightMap
 
         [Setting("Combat close zoom", Hint = "Closest metres across during a close grouped fight (with Combat zoom on)", Min = 10, Max = 500, Step = 5)]
         public float CombatMinZoom { get; set; } = 45f;
+
+        [Setting("Mouse wheel zoom", Hint = "Scroll the mouse wheel while hovering over the map to zoom in and out")]
+        public bool WheelZoom { get; set; } = true;
 
         [Setting("Tilt", Hint = "90 looks straight down; lower tilts the view so heights show", Min = 35, Max = 90, Step = 1)]
         public float Pitch { get; set; } = 90f;
@@ -171,8 +177,8 @@ namespace TimeLightMap
         /// <summary>Each row's property and its option key (MapPrefs.Keys).</summary>
         internal static readonly (string Property, string Key)[] Rows =
         {
-            ("Map", "map"), ("Corner", "corner"), ("Size", "size"), ("Shape", "shape"), ("Frame", "frame"), ("CombatGlow", "combatglow"), ("Follow", "follow"),
-            ("Zoom", "zoom"), ("AutoZoom", "autozoom"), ("MinZoom", "minzoom"), ("CombatZoom", "combatzoom"), ("CombatMinZoom", "combatminzoom"), ("Pitch", "pitch"), ("Alpha", "alpha"), ("Quality", "quality"), ("Marks", "marks"), ("Names", "names"),
+            ("Map", "map"), ("Corner", "corner"), ("LockPosition", "lock"), ("Size", "size"), ("Shape", "shape"), ("Frame", "frame"), ("CombatGlow", "combatglow"), ("Follow", "follow"),
+            ("Zoom", "zoom"), ("AutoZoom", "autozoom"), ("MinZoom", "minzoom"), ("CombatZoom", "combatzoom"), ("CombatMinZoom", "combatminzoom"), ("WheelZoom", "wheelzoom"), ("Pitch", "pitch"), ("Alpha", "alpha"), ("Quality", "quality"), ("Marks", "marks"), ("Names", "names"),
             ("Hostiles", "hostiles"), ("Context", "context"), ("FoeLabels", "foelabels"), ("Traders", "traders"), ("Places", "places"), ("Cone", "cone"), ("Arrows", "arrows"), ("RunArrows", "runarrows"), ("Fov", "fov"), ("FovStyle", "fovstyle"), ("Routes", "routes"), ("Hurt", "hurt"),
             ("ScaleBar", "scale"), ("North", "north"), ("SquadBars", "squadbars"), ("Clock", "clock"), ("Cats", "cats"), ("Speed", "speed"),
             ("TextScale", "textscale"), ("HideWithUi", "hidewithui"), ("Keys", "keys"),
@@ -214,6 +220,7 @@ namespace TimeLightMap
             {
                 case "map": Map = Switch(text, true); break;
                 case "corner": Corner = MapPrefs.Corner(text, out int corner) ? MapPrefs.CornerName(corner) ?? "free" : "top-right"; break;
+                case "lock": LockPosition = Switch(text, false); break;
                 case "size": Size = MapPrefs.Size(text, out double pct) ? (float)pct : (float)MapPrefs.Medium; break;
                 case "shape": Shape = MapPrefs.Shape(text, out bool round) && round ? "round" : "square"; break;
                 case "frame": Frame = Switch(text, false); break;
@@ -224,6 +231,7 @@ namespace TimeLightMap
                 case "minzoom": MinZoom = Number(text, (float)MapPrefs.MinZoom, 500f, (float)MapPrefs.DefaultMinZoom); break;
                 case "combatzoom": CombatZoom = Switch(text, true); break;
                 case "combatminzoom": CombatMinZoom = Number(text, (float)MapPrefs.MinZoom, 500f, (float)MapPrefs.DefaultCombatMinZoom); break;
+                case "wheelzoom": WheelZoom = Switch(text, true); break;
                 case "pitch": Pitch = Number(text, TopCam.MinPitch, 90f, 90f); break;
                 case "alpha": Alpha = Number(text, 0.1f, 1f, 1f); break;
                 case "quality": Quality = Pick(QualityOptions, text, "medium"); break;
@@ -262,6 +270,7 @@ namespace TimeLightMap
         {
             "map" => MapPrefs.OnOffWord(Map),
             "corner" => Corner,
+            "lock" => MapPrefs.OnOffWord(LockPosition),
             "size" => Size.ToString("0.#", Ci),
             "shape" => Shape,
             "frame" => MapPrefs.OnOffWord(Frame),
@@ -272,6 +281,7 @@ namespace TimeLightMap
             "minzoom" => MinZoom.ToString("0.#", Ci),
             "combatzoom" => MapPrefs.OnOffWord(CombatZoom),
             "combatminzoom" => CombatMinZoom.ToString("0.#", Ci),
+            "wheelzoom" => MapPrefs.OnOffWord(WheelZoom),
             "pitch" => Pitch.ToString("0.#", Ci),
             "alpha" => Alpha.ToString("0.##", Ci),
             "quality" => Quality,
@@ -385,6 +395,7 @@ namespace TimeLightMap
                 if (text == "custom") text = _file != null && _file.TryGetValue(key, out string own) ? own : "off";
                 bool free = _settings.Corner == "free";
                 var cmds = MapPrefs.CommandsOf(key, text, free);
+                if (key == "size" && free) cmds.Add(new[] { "freesize", text });
                 if (key == "zoom" && _settings.AutoZoom) cmds.AddRange(MapPrefs.CommandsOf("autozoom", "on", free));
                 if (key == "corner" && !free)
                 {
@@ -442,9 +453,43 @@ namespace TimeLightMap
                 else saved[setting.Key] = setting.Text;
             }
             int kept = saved.Count;
-            if (kept == 0) config.ModSettings.Remove(_modId);
+            if (TopCam.Corner == 0)
+                saved["FreeRect"] = FormattableString.Invariant($"{TopCam.RectX} {TopCam.RectY} {TopCam.RectW} {TopCam.RectH}");
+            if (kept == 0 && TopCam.Corner != 0) config.ModSettings.Remove(_modId);
             config.Save();
             return kept;
+        }
+
+        public static void SaveFreeRect(GameHost host, int x, int y, int w, int h)
+        {
+            if (host == null || string.IsNullOrEmpty(_modId)) return;
+            try { KeepFreeRect(host, x, y, w, h); }
+            catch (Exception e) { Log.Error("free rect not saved: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void KeepFreeRect(GameHost host, int x, int y, int w, int h)
+        {
+            var config = host.Config;
+            if (!config.ModSettings.TryGetValue(_modId, out var saved) || saved == null)
+                config.ModSettings[_modId] = saved = new Dictionary<string, string>();
+            saved["FreeRect"] = FormattableString.Invariant($"{x} {y} {w} {h}");
+            config.Save();
+        }
+
+        public static void ApplySavedFreeRect(GameHost host, int winW, int winH)
+        {
+            if (host == null || string.IsNullOrEmpty(_modId)) return;
+            try { ReadFreeRect(host, winW, winH); }
+            catch (Exception e) { Log.Error("saved free rect not read: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void ReadFreeRect(GameHost host, int winW, int winH)
+        {
+            if (!host.Config.ModSettings.TryGetValue(_modId, out var saved) || saved == null) return;
+            if (!saved.TryGetValue("FreeRect", out string text) || !MapPrefs.RectText(text, out int x, out int y, out int w, out int h)) return;
+            MapPrefs.ClampRect(x, y, w, h, winW, winH, out TopCam.RectX, out TopCam.RectY, out TopCam.RectW, out TopCam.RectH, TopCam.Round);
         }
 
         static (bool Ok, string Text) SaveFile(Dictionary<string, string> values)

@@ -2,6 +2,16 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.13.0 (2026-12-26)
+
+- **Free placement click-and-drag repositioning and `Lock position` toggle (`MapInput.cs`, `MapPrefs.cs`, `Settings.cs`, `Commands.cs`, `TopCam.cs`).** With `corner = free`, drag the minimap directly with the left mouse button to reposition it on screen. Added the `Lock position` setting (`topcam lock [on|off]`, `lock = on|off` in `timelight-map.cfg`) to prevent accidental dragging. `FreeRect` is saved in `UserConfig.ModSettings`, and adjusting the `Size` slider in free mode resizes the map around its center.
+- **Fixed minimap getting stuck zoomed in at the 10m scale bar (`TopCam.cs`, `MapPrefs.cs`).** Turning off follow (`TargetOff()`) or switching the follow mode now preserves the configured `FollowSpan` / `Span` instead of locking onto a tight combat zoom value. Manual zoom changes and disabling Auto Zoom now suppress active combat zoom until the fight ends.
+- **Hover + Mouse Wheel zoom (`MapInput.cs`, `MapPrefs.cs`, `Settings.cs`, `Commands.cs`).** Added the `Mouse wheel zoom` setting (`topcam wheelzoom on|off`, `wheelzoom = on|off` in `timelight-map.cfg`, on by default) to zoom the minimap smoothly while hovering inside its square or circular bounds without zooming the main 3D game camera.
+
+## 1.12.2 (2026-12-26)
+
+- Rebuilt and verified compatibility against official stable **MeitouClient 0.51.0**; updated `gameVersion` range to `>=0.28.0 <0.52.0`.
+
 ## 1.12.1 (2026-12-19)
 
 - **Hidden-HUD label fix for MeitouClient 0.37.0 / 0.38.0 (`Entry.cs`, `Marks.cs`).** Starting in MeitouClient 0.37.0, `PlayerInterface.DrawSpeechOnly` skips `SpeechBubbles.AddSpeech` when the HUD is hidden unless `speech=true` (photo mode), while still calling `UiHost.ArrangeHudHidden`. Added a guarded postfix on `UiHost.ArrangeHudHidden` (paired with `DrawSpeechOnly` prefix/finalizer deduplication) so squad names, place names, scale bar text, and the compass `N` continue rendering inside their pills when `hidewithui = off`, without doubling labels when `SpeechBubbles.AddSpeech` runs.

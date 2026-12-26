@@ -10,7 +10,7 @@ static class PrefsChecks
 
     const string Marks = "marks on|context auto|layer names on|layer foes on|foelabels auto|layer traders on|layer towns on|layer cone on|layer arrows on|runarrows on|fov stealth|fovstyle cone|layer route on|layer hurt on|layer scale on|layer north on|squadbars off|clock off|cats off|speed off";
     const string Keys = "keys on|bind toggle N|bind big Shift+N|bind zoomin Equal|bind zoomout Minus";
-    const string DefaultRun = "corner top-right|size medium|margin 24|shape square|frame off|combatglow on|follow squad|zoom 150|minzoom 50|autozoom on|combatzoom on|combatminzoom 45|pitch 90 --over 0|yaw 0 --over 0|alpha 1|quality medium|"
+    const string DefaultRun = "corner top-right|size medium|margin 24|lock off|shape square|frame off|combatglow on|follow squad|zoom 150|minzoom 50|autozoom on|combatzoom on|combatminzoom 45|wheelzoom on|pitch 90 --over 0|yaw 0 --over 0|alpha 1|quality medium|"
                               + Marks + "|textscale 1|hidewithui on|" + Keys + "|on";
 
     public static void Run(Action<bool, string> Check)
@@ -63,9 +63,9 @@ static class PrefsChecks
         Check(faults.Count == 1 && faults[0].Contains("maybe") && list[list.Count - 1].Length == 1 && list[list.Count - 1][0] == "on", "map takes on or off only; a bad value leaves it on");
         // corner free (or the old word off): no size, no margin; the rect from the file instead
         list = MapPrefs.Commands("corner = off\nsize = large", out faults);
-        Check(faults.Count == 0 && Flat(list).StartsWith("corner off|rect 24 24 480 336|shape square|"), "corner off: size and margin are not run, the rect is: " + Flat(list));
+        Check(faults.Count == 0 && Flat(list).StartsWith("corner off|rect 24 24 480 336|lock off|shape square|"), "corner off: size and margin are not run, the rect is: " + Flat(list));
         list = MapPrefs.Commands("corner = free\nrect = 100, 50, 400 300", out faults);
-        Check(faults.Count == 0 && Flat(list).StartsWith("corner free|rect 100 50 400 300|shape square|"), "corner free with a rect: " + Flat(list));
+        Check(faults.Count == 0 && Flat(list).StartsWith("corner free|rect 100 50 400 300|lock off|shape square|"), "corner free with a rect: " + Flat(list));
         list = MapPrefs.Commands("corner = free\nrect = 1 2 3", out faults);
         Check(Flat(list).StartsWith("corner free|rect 1 2 3|"), "a bad rect goes to the command, which refuses it with its usage");
         list = MapPrefs.Commands("rect = 100 50 400 300", out faults);
@@ -100,5 +100,16 @@ static class PrefsChecks
         list = MapPrefs.Commands("stealthfov = on\nfovshape = both\nfoearrows = off", out faults);
         Check(faults.Count == 0 && Flat(list).Contains("|runarrows off|fov on|fovstyle both|"),
             "fov / fovstyle / runarrows config aliases: " + Flat(list));
+
+        // lock and wheelzoom options and aliases
+        list = MapPrefs.Commands("lockpos = on\nmousewheel = off", out faults);
+        Check(faults.Count == 0 && Flat(list).Contains("|lock on|") && Flat(list).Contains("|wheelzoom off|"),
+            "lockpos and mousewheel aliases: " + Flat(list));
+        list = MapPrefs.Commands("pin = true\nscrollzoom = false", out faults);
+        Check(faults.Count == 0 && Flat(list).Contains("|lock true|") && Flat(list).Contains("|wheelzoom false|"),
+            "pin and scrollzoom aliases: " + Flat(list));
+        list = MapPrefs.Commands("lock = on\nwheelzoom = off", out faults);
+        Check(faults.Count == 0 && Flat(list).Contains("|lock on|") && Flat(list).Contains("|wheelzoom off|"),
+            "lock and wheelzoom canonical keys: " + Flat(list));
     }
 }

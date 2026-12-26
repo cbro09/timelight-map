@@ -82,9 +82,13 @@ namespace TimeLightMap
         public static bool FrameOn;                 // a thin two-tone frame round the map
         public static bool CombatGlowOn = true;     // soft red rim glow when fighting / action is happening
         public static bool BigOn;                   // the big map: in the middle of the window, BigZoom times wider
+        public static bool Locked;                  // true: prevents dragging when Corner == 0 (free)
+        public static bool WheelZoomOn = true;      // true: mouse wheel zooms while hovering over the map
+        public static long WheelSteps;
         public static float MoveFps = 15f;          // a moving map is drawn at most this often (0: every frame)
         public static FollowWho Who = FollowWho.Squad;      // whom 'follow squad' / 'follow selected' keeps the map on
         static bool _uiReadBroken;                  // the interface's visibility could not be read: the map no longer hides with it
+        static bool _runningPrefs;
 
         public const float MinPitch = 35f;
         public const float ObjectEyeHeight = 5200f;     // objects are measured from no higher than this (see DrawTop)
@@ -197,7 +201,7 @@ namespace TimeLightMap
         {
             Host = __instance;
             _frame++;
-            if (_prefs != null) RunPrefs();
+            if (_prefs != null) RunPrefs(width, height);
             while (Pending.TryDequeue(out var words)) RunQueued(words);
             if (Embedding.EmbeddedMode)
             {
@@ -262,6 +266,7 @@ namespace TimeLightMap
             _combatActive = false;
             MapHud.ClipOn = true;
             MapHud.ClipError = null;
+            MapInput.CancelDrag();
             Marks.ResetDefaults();
             _prefs = MapPrefs.Commands(_startValues);
         }
@@ -282,21 +287,27 @@ namespace TimeLightMap
             catch (Exception e) { Log.Error("setting: topcam " + string.Join(" ", words) + ": " + e.Message); }
         }
 
-        static void RunPrefs()
+        static void RunPrefs(int width, int height)
         {
             var list = _prefs;
             _prefs = null;
             int ok = 0;
-            foreach (var words in list)
+            _runningPrefs = true;
+            try
             {
-                try
+                foreach (var words in list)
                 {
-                    var r = Command(words);
-                    if (r.Ok) ok++;
-                    else Log.Error("option: topcam " + string.Join(" ", words) + ": " + r.Text);
+                    try
+                    {
+                        var r = Command(words);
+                        if (r.Ok) ok++;
+                        else Log.Error("option: topcam " + string.Join(" ", words) + ": " + r.Text);
+                    }
+                    catch (Exception e) { Log.Error("option: topcam " + string.Join(" ", words) + ": " + e.Message); }
                 }
-                catch (Exception e) { Log.Error("option: topcam " + string.Join(" ", words) + ": " + e.Message); }
+                if (Corner == 0 && Host != null) MapOptions.ApplySavedFreeRect(Host, width, height);
             }
+            finally { _runningPrefs = false; }
             Log.Info("map options from " + _prefsFrom + ": " + ok + " of " + list.Count + " applied; " + Summary());
         }
 
@@ -350,6 +361,7 @@ namespace TimeLightMap
             var gpu = host.Gpu;
             if (gpu == null || gpu.Terrain == null || width <= 0 || height <= 0) { _shownStamp = 0; return; }
             (_winW, _winH) = (width, height);
+            MapInput.Tick(host);
             MapRect(width, height);
             var chain = gpu.PostChain;
             if (chain == null) { _shownStamp = 0; return; }
@@ -709,14 +721,47 @@ namespace TimeLightMap
             return v;
         }
 
-        /// <summary>The follow ends where the view stands (as if 'topcam view' had been sent with the view on screen; the big
-        /// map's wider view taken back to the normal width).</summary>
+        /// <summary>The follow ends where the view stands (preserving FollowSpan so temporary auto/combat zoom never sticks).</summary>
         static void TargetOff()
         {
-            if (Target.Mode != TargetMode.None && _drawn.Valid)
-                (Cx, Cz, Span, Follow) = ((float)_drawn.Cx, (float)_drawn.Cz, (float)(_drawn.Span / (BigOn ? MapPrefs.BigZoom : 1)), false);
+            if (Target.Mode != TargetMode.None)
+            {
+                if (_drawn.Valid) (Cx, Cz) = ((float)_drawn.Cx, (float)_drawn.Cz);
+                Span = (float)Math.Clamp(Target.FollowSpan, ViewTarget.MinSpan, ViewTarget.MaxSpan);
+                Follow = false;
+            }
             Target.Stop();
             _moving = false;
+        }
+
+        public static void WindowSize(out int w, out int h) => (w, h) = (_winW, _winH);
+
+        public static void SetFreePos(int x, int y, int w, int h)
+        {
+            int winW = _winW > 0 ? _winW : Math.Max(x + w, 64);
+            int winH = _winH > 0 ? _winH : Math.Max(y + h, 64);
+            MapPrefs.ClampRect(x, y, w, h, winW, winH, out int cx, out int cy, out int cw, out int ch, Round);
+            bool resized = cw != RectW || ch != RectH;
+            (RectX, RectY, RectW, RectH) = (cx, cy, cw, ch);
+            (_mapX, _mapY, _mapW, _mapH) = (cx, cy, cw, ch);
+            (_shownX, _shownY, _shownW, _shownH) = (cx, cy, cw, ch);
+            if (resized) _nextDraw = _nextMove = 0;
+        }
+
+        public static void WheelZoom(float steps)
+        {
+            if (!float.IsFinite(steps) || MathF.Abs(steps) < 1e-4f) return;
+            double from = Target.Mode == TargetMode.Follow && (Target.AutoZoom || Target.CombatZoomActive) && _drawn.Valid
+                ? _drawn.Span / (BigOn ? MapPrefs.BigZoom : 1) / MapMath.UnitsPerMetre
+                : ZoomMetres;
+            double metres = MapPrefs.ZoomedBySteps(from, steps);
+            float units = (float)(metres * MapMath.UnitsPerMetre);
+            Target.AutoZoom = false;
+            Target.SuppressCombatZoom();
+            Span = units;
+            if (Target.Mode == TargetMode.Follow) Target.FollowSpan = units;
+            WheelSteps++;
+            _nextDraw = _nextMove = 0;
         }
 
         static void TargetFail(Exception e)
@@ -1336,6 +1381,7 @@ namespace TimeLightMap
                         return (false, "usage: topcam big [on|off]   (the big map in the middle of the window, " + MapPrefs.BigZoom.ToString(ci)
                                        + " times wider; no argument: switches)");
                     BigOn = big;
+                    if (big) MapInput.CancelDrag();
                     Target.SpanFactor = big ? MapPrefs.BigZoom : 1;
                     if (big && !On) (On, Error) = (true, null);
                     break;
@@ -1404,10 +1450,41 @@ namespace TimeLightMap
                         if (!MapPrefs.Size(a[2], out double pct)) return (false, "usage: topcam " + MapPrefs.Words);
                         CornerSize = pct;
                     }
-                    // free: the map stays where its corner put it (until 'topcam rect' moves it)
+                    // free: the map stays where its corner put it (until dragged or 'topcam rect' moves it)
+                    if (corner != 0) MapInput.CancelDrag();
                     if (corner == 0 && Corner != 0 && _winW > 0)
+                    {
                         MapPrefs.Rect(Corner, CornerSize, CornerMargin, _winW, _winH, out RectX, out RectY, out RectW, out RectH, Round);
+                        if (!_runningPrefs) MapOptions.SaveFreeRect(Host, RectX, RectY, RectW, RectH);
+                    }
                     Corner = corner;
+                    break;
+                }
+                case "lock":
+                case "lockpos":
+                case "lockposition":
+                {
+                    bool locked = !Locked;
+                    if (a.Count > 2 || (a.Count == 2 && !MapPrefs.OnOff(a[1], out locked)))
+                        return (false, "usage: topcam lock [on|off]   (prevent dragging the map when corner is free)");
+                    Locked = locked;
+                    if (locked) MapInput.CancelDrag();
+                    break;
+                }
+                case "freesize":
+                {
+                    if (a.Count != 2 || !MapPrefs.Size(a[1], out double pct))
+                        return (false, "usage: topcam freesize <small|medium|large|<10..60>>");
+                    CornerSize = pct;
+                    if (Corner == 0 && _winW > 0 && _winH > 0)
+                    {
+                        int bx = _mapW > 0 ? _mapX : RectX;
+                        int by = _mapH > 0 ? _mapY : RectY;
+                        int bw = _mapW > 0 ? _mapW : RectW;
+                        int bh = _mapH > 0 ? _mapH : RectH;
+                        MapPrefs.ResizeFreeRect(bx, by, bw, bh, pct, _winW, _winH, Round, out RectX, out RectY, out RectW, out RectH);
+                        if (!_runningPrefs) MapOptions.SaveFreeRect(Host, RectX, RectY, RectW, RectH);
+                    }
                     break;
                 }
                 case "size":
@@ -1428,12 +1505,13 @@ namespace TimeLightMap
                     if (Is(1, "auto"))
                     {
                         Target.AutoZoom = true;
+                        Target.ClearCombatZoomSuppression();
                         break;
                     }
                     double metres;
                     if (Is(1, "in") || Is(1, "out"))
                     {
-                        double from = Target.Mode == TargetMode.Follow && Target.AutoZoom && _drawn.Valid
+                        double from = Target.Mode == TargetMode.Follow && (Target.AutoZoom || Target.CombatZoomActive) && _drawn.Valid
                             ? _drawn.Span / (BigOn ? MapPrefs.BigZoom : 1) / MapMath.UnitsPerMetre
                             : ZoomMetres;
                         metres = MapPrefs.ZoomedMetres(from, Is(1, "in"));
@@ -1442,13 +1520,22 @@ namespace TimeLightMap
                     else return (false, usage);
                     float units = (float)(metres * MapMath.UnitsPerMetre);
                     Target.AutoZoom = false;
+                    Target.SuppressCombatZoom();
+                    Span = units;
                     if (Target.Mode == TargetMode.Follow) Target.FollowSpan = units;
-                    else Span = units;
                     break;
                 }
+                case "wheelzoom":
+                case "mousewheel":
+                case "scrollzoom":
+                    if (!Switch(out bool wz)) return (false, "usage: topcam wheelzoom on|off   (scroll mouse wheel while hovering over the map to zoom)");
+                    WheelZoomOn = wz;
+                    break;
                 case "autozoom":
                     if (!Switch(out bool autoZoom)) return (false, "usage: topcam autozoom on|off   (zoom in closer when your followed group is huddled together, out as they spread)");
                     Target.AutoZoom = autoZoom;
+                    if (autoZoom) Target.ClearCombatZoomSuppression();
+                    else Target.SuppressCombatZoom();
                     break;
                 case "minzoom":
                     if (a.Count != 2 || !F(1, out float minZoom) || minZoom < MapPrefs.MinZoom || minZoom > MapPrefs.MaxZoom)
@@ -1461,6 +1548,7 @@ namespace TimeLightMap
                     if (!Switch(out bool combatZoom))
                         return (false, "usage: topcam combatzoom on|off   (smoothly zoom in closer during a close grouped fight, back out afterward)");
                     Target.CombatZoom = combatZoom;
+                    if (combatZoom) Target.ClearCombatZoomSuppression();
                     break;
                 case "combatminzoom":
                     if (a.Count != 2 || !F(1, out float cMinZoom) || cMinZoom < MapPrefs.MinZoom || cMinZoom > 500f)
@@ -1473,8 +1561,7 @@ namespace TimeLightMap
                     if (what is "squad" or "selected")
                     {
                         _holdFirstView = false;
-                        double across = Target.Mode == TargetMode.Follow ? Target.FollowSpan
-                            : _drawn.Valid ? _drawn.Span / (BigOn ? MapPrefs.BigZoom : 1) : Span;
+                        double across = Target.Mode == TargetMode.Follow ? Target.FollowSpan : Span;
                         FollowPeople(what == "selected" ? FollowWho.Selected : FollowWho.Squad, Math.Max(across, 100));
                     }
                     else if (what == "camera")
@@ -1621,6 +1708,7 @@ namespace TimeLightMap
             v["size"] = CornerSize.ToString("0.#", ci);
             v["margin"] = CornerMargin.ToString(ci);
             v["rect"] = string.Join(" ", RectX.ToString(ci), RectY.ToString(ci), RectW.ToString(ci), RectH.ToString(ci));
+            v["lock"] = MapPrefs.OnOffWord(Locked);
             v["shape"] = Round ? "round" : "square";
             v["frame"] = MapPrefs.OnOffWord(FrameOn);
             v["combatglow"] = MapPrefs.OnOffWord(CombatGlowOn);
@@ -1630,6 +1718,7 @@ namespace TimeLightMap
             v["autozoom"] = MapPrefs.OnOffWord(Target.AutoZoom);
             v["combatzoom"] = MapPrefs.OnOffWord(Target.CombatZoom);
             v["combatminzoom"] = (Target.CombatMinSpan / MapMath.UnitsPerMetre).ToString("0.#", ci);
+            v["wheelzoom"] = MapPrefs.OnOffWord(WheelZoomOn);
             v["pitch"] = PitchAngle.Target.ToString("0.#", ci);
             v["yaw"] = yaw.ToString("0.#", ci);
             v["alpha"] = _alphaGoal.ToString("0.##", ci);
@@ -1676,6 +1765,7 @@ namespace TimeLightMap
             else
                 sb.Append(", rect ").Append(RectX.ToString(ci)).Append(' ').Append(RectY.ToString(ci)).Append(' ').Append(RectW.ToString(ci))
                   .Append(' ').Append(RectH.ToString(ci));
+            if (Corner == 0 && Locked) sb.Append(", locked");
             if (Round) sb.Append(", round");
             if (FrameOn) sb.Append(", framed");
             if (Target.AutoZoom && Target.Mode == TargetMode.Follow)
@@ -1718,8 +1808,14 @@ namespace TimeLightMap
             sb.Append(",\"version\":\"").Append(Version).Append('"');
             sb.Append(",\"options\":").Append(MapMath.JsonText(_prefsFrom));
             sb.Append(",\"hideWithUi\":").Append(HideWithUi ? "true" : "false");
-            sb.Append(",\"corner\":").Append(MapMath.JsonText(MapPrefs.CornerName(Corner)));      // null: the rect is 'topcam rect''s
+            sb.Append(",\"corner\":")
+              .Append(MapMath.JsonText(MapPrefs.CornerName(Corner)));      // null: the rect is 'topcam rect''s
             sb.Append(",\"cornerSize\":").Append(MapMath.Num(CornerSize, "0.#")).Append(",\"cornerMargin\":").Append(CornerMargin.ToString(ci));
+            sb.Append(",\"locked\":").Append(Locked ? "true" : "false")
+              .Append(",\"dragging\":").Append(MapInput.Dragging ? "true" : "false")
+              .Append(",\"wheelZoom\":").Append(WheelZoomOn ? "true" : "false")
+              .Append(",\"wheelSteps\":").Append(WheelSteps)
+              .Append(",\"inputError\":").Append(MapMath.JsonText(MapInput.Error));
             sb.Append(",\"shape\":\"").Append(Round ? "round" : "square").Append("\",\"frame\":").Append(FrameOn ? "true" : "false");
             sb.Append(",\"combatGlow\":{\"on\":").Append(CombatGlowOn ? "true" : "false")
               .Append(",\"active\":").Append(_combatActive ? "true" : "false")

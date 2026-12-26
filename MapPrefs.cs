@@ -27,9 +27,10 @@ namespace TimeLightMap
         public const double MinZoom = 10, MaxZoom = 5000;                  // metres across the map
         public const double DefaultZoom = 150, DefaultMinZoom = 50, DefaultCombatMinZoom = 45;
         public const double ZoomStep = 1.5;                                // 'topcam zoom in' / 'out' (and the hotkeys)
+        public const double WheelZoomStep = 1.25;                          // mouse wheel zoom step over the map
 
         public const string Words = "corner <top-left|top-right|bottom-left|bottom-right|free> [small|medium|large|<10..60>] | size <small|medium|large|<10..60>>"
-                                    + " | margin <0..400> | zoom <10..5000 metres across>|in|out|auto | minzoom <10..5000> | autozoom on|off | combatzoom on|off | combatminzoom <10..500> | follow squad|selected|camera|off";
+                                    + " | margin <0..400> | lock on|off | zoom <10..5000 metres across>|in|out|auto | minzoom <10..5000> | autozoom on|off | combatzoom on|off | combatminzoom <10..500> | wheelzoom on|off | follow squad|selected|camera|off";
 
         // =====================================================================================================
         //  words
@@ -216,6 +217,29 @@ namespace TimeLightMap
             return Math.Clamp(Math.Round(next, next < 100 ? 1 : 0), MinZoom, MaxZoom);
         }
 
+        /// <summary>The next zoom (metres across) for mouse wheel <paramref name="steps"/> (positive scrolls up to zoom in,
+        /// negative scrolls down to zoom out), within the limits.</summary>
+        public static double ZoomedBySteps(double metres, double steps)
+        {
+            if (!(metres > 0) || double.IsInfinity(metres)) metres = DefaultZoom;
+            if (!double.IsFinite(steps) || Math.Abs(steps) < 1e-6) return Math.Clamp(metres, MinZoom, MaxZoom);
+            double clamped = Math.Clamp(steps, -20.0, 20.0);
+            double next = metres * Math.Pow(WheelZoomStep, -clamped);
+            return Math.Clamp(Math.Round(next, next < 100 ? 1 : 0), MinZoom, MaxZoom);
+        }
+
+        /// <summary>Whether window pixel (<paramref name="px"/>, <paramref name="py"/>) lies inside the map rect
+        /// (accounting for the circle when <paramref name="round"/> is true).</summary>
+        public static bool HitTest(float px, float py, float rx, float ry, float rw, float rh, bool round)
+        {
+            if (!float.IsFinite(px) || !float.IsFinite(py) || !(rw > 0f && rh > 0f)) return false;
+            if (px < rx || py < ry || px > rx + rw || py > ry + rh) return false;
+            if (!round) return true;
+            float r = MathF.Min(rw, rh) * 0.5f;
+            float dx = px - (rx + rw * 0.5f), dy = py - (ry + rh * 0.5f);
+            return dx * dx + dy * dy <= r * r;
+        }
+
         // ---- hotkeys ----
 
         /// <summary>The hotkey actions and their default keys (key names as MeitouClient's keyboard calls them).</summary>
@@ -338,6 +362,39 @@ namespace TimeLightMap
             y = (winH - h) / 2;
         }
 
+        /// <summary>Clamps a free map rectangle inside the window (keeping it square when <paramref name="round"/> is true).</summary>
+        public static void ClampRect(int x, int y, int w, int h, int winW, int winH, out int cx, out int cy, out int cw, out int ch, bool round = false)
+        {
+            winW = Math.Max(winW, 64);
+            winH = Math.Max(winH, 64);
+            cw = Math.Clamp(w, 16, winW);
+            ch = Math.Clamp(h, 16, winH);
+            if (round) cw = ch = Math.Min(cw, ch);
+            cx = Math.Clamp(x, 0, Math.Max(0, winW - cw));
+            cy = Math.Clamp(y, 0, Math.Max(0, winH - ch));
+        }
+
+        /// <summary>Resizes a free map rectangle to <paramref name="percent"/> of the window's height while keeping its
+        /// previous centre and clamping it inside the window.</summary>
+        public static void ResizeFreeRect(int rx, int ry, int rw, int rh, double percent, int winW, int winH, bool round,
+            out int nx, out int ny, out int nw, out int nh)
+        {
+            winW = Math.Max(winW, 64);
+            winH = Math.Max(winH, 64);
+            double aspect = round ? 1.0 : Aspect;
+            int h = (int)Math.Round(winH * Math.Clamp(percent, MinSize, MaxSize) / 100.0);
+            int w = (int)Math.Round(h * aspect);
+            if (w > winW * 0.9)
+            {
+                w = (int)(winW * 0.9);
+                h = (int)Math.Round(w / aspect);
+            }
+            if (round) w = h = Math.Min(w, h);
+            int x = rx + (rw - w) / 2;
+            int y = ry + (rh - h) / 2;
+            ClampRect(x, y, w, h, winW, winH, out nx, out ny, out nw, out nh, round);
+        }
+
         /// <summary>A free rectangle as the config file writes it: "x y w h" (spaces or commas), w and h at least 16.</summary>
         public static bool RectText(string text, out int x, out int y, out int w, out int h)
         {
@@ -370,6 +427,7 @@ namespace TimeLightMap
             new Opt("size", "medium", "small | medium | large | the map's height as a percent of the window's (10..60)"),
             new Opt("margin", "24", "pixels from the window's edges (0..400)"),
             new Opt("rect", "24 24 480 336", "x y w h in window pixels, used only with corner = free"),
+            new Opt("lock", "off", "on: prevent dragging the map when corner = free"),
             new Opt("shape", "square", "square | round"),
             new Opt("frame", "off", "on: a thin frame round the map"),
             new Opt("combatglow", "on", "on: soft red glow around the map rim during combat and action"),
@@ -379,6 +437,7 @@ namespace TimeLightMap
             new Opt("autozoom", "on", "on: zooms in closer when your followed group is close together, out as they spread"),
             new Opt("combatzoom", "on", "on: smoothly zooms in closer during a close grouped fight and eases back out afterward"),
             new Opt("combatminzoom", "45", "closest metres across during a close grouped fight (with combatzoom on; 10..500)"),
+            new Opt("wheelzoom", "on", "on: scroll the mouse wheel while hovering over the map to zoom in and out"),
             new Opt("pitch", "90", "90 looks straight down; lower, down to 35: tilted, heights show"),
             new Opt("yaw", "0", "the map's turn: 0 north up, 90 east up (0..360)"),
             new Opt("alpha", "1", "the map's strength: 1 solid, 0.5 half see-through (0..1)"),
@@ -426,6 +485,14 @@ namespace TimeLightMap
         /// <summary>Other words the config file accepts for a key.</summary>
         static string Canonical(string key) => key.ToLowerInvariant() switch
         {
+            "lockpos" => "lock",
+            "lockposition" => "lock",
+            "pin" => "lock",
+            "draglock" => "lock",
+            "mousewheel" => "wheelzoom",
+            "scrollzoom" => "wheelzoom",
+            "hoverzoom" => "wheelzoom",
+            "wheel" => "wheelzoom",
             "glow" => "combatglow",
             "actionglow" => "combatglow",
             "fightglow" => "combatglow",

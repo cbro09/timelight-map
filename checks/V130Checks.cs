@@ -523,5 +523,59 @@ static class V130Checks
             lastLogS = ls;
         }
         Check(maxStep < 0.025, "drift-feedback zoom stays smooth under 4 Hz combat spread oscillation (max log step " + maxStep.ToString("0.0000") + ")");
+
+        // v1.13.0: MapPrefs.HitTest (square and round)
+        Check(MapPrefs.HitTest(100, 100, 50, 50, 100, 100, false) && MapPrefs.HitTest(50, 50, 50, 50, 100, 100, false)
+              && MapPrefs.HitTest(150, 150, 50, 50, 100, 100, false) && !MapPrefs.HitTest(49, 100, 50, 50, 100, 100, false)
+              && !MapPrefs.HitTest(100, 151, 50, 50, 100, 100, false),
+              "HitTest square bounds");
+        Check(MapPrefs.HitTest(100, 100, 50, 50, 100, 100, true) && MapPrefs.HitTest(149, 100, 50, 50, 100, 100, true)
+              && !MapPrefs.HitTest(52, 52, 50, 50, 100, 100, true) && !MapPrefs.HitTest(148, 148, 50, 50, 100, 100, true),
+              "HitTest round bounds excludes square corners");
+        Check(!MapPrefs.HitTest(float.NaN, 100, 50, 50, 100, 100, false) && !MapPrefs.HitTest(100, 100, 50, 50, 0, 100, false),
+              "HitTest rejects NaN and zero-size rect");
+
+        // v1.13.0: MapPrefs.ClampRect and ResizeFreeRect
+        MapPrefs.ClampRect(-20, 900, 300, 250, 1920, 1080, out int clx, out int cly, out int clw, out int clh, false);
+        Check(clx == 0 && cly == 830 && clw == 300 && clh == 250, "ClampRect keeps square rect inside window");
+        MapPrefs.ClampRect(2000, -10, 400, 300, 1920, 1080, out clx, out cly, out clw, out clh, true);
+        Check(clw == 300 && clh == 300 && clx == 1620 && cly == 0, "ClampRect makes round rect square and clamps right/top");
+        MapPrefs.ResizeFreeRect(800, 400, 400, 280, 30, 1920, 1080, false, out int nx, out int ny, out int nw, out int nh);
+        Check(nh == 324 && nw == (int)Math.Round(324 * MapPrefs.Aspect)
+              && Math.Abs((nx + nw / 2) - (800 + 200)) <= 1 && Math.Abs((ny + nh / 2) - (400 + 140)) <= 1,
+              "ResizeFreeRect preserves centre and applies aspect");
+        MapPrefs.ResizeFreeRect(1800, 950, 100, 100, 40, 1920, 1080, true, out nx, out ny, out nw, out nh);
+        Check(nw == nh && nx + nw <= 1920 && ny + nh <= 1080 && nx >= 0 && ny >= 0,
+              "ResizeFreeRect round clamps inside bottom-right edge");
+
+        // v1.13.0: MapPrefs.ZoomedBySteps (mouse wheel zoom)
+        double zIn = MapPrefs.ZoomedBySteps(150, 1);
+        double zOut = MapPrefs.ZoomedBySteps(150, -1);
+        Check(zIn == 120 && zOut == 188, "ZoomedBySteps +1 zooms in (" + zIn + "), -1 zooms out (" + zOut + ")");
+        double zHalf = MapPrefs.ZoomedBySteps(150, 0.5);
+        Check(zHalf > zIn && zHalf < 150, "ZoomedBySteps handles fractional steps (" + zHalf + ")");
+        Check(MapPrefs.ZoomedBySteps(15, 50) == MapPrefs.MinZoom && MapPrefs.ZoomedBySteps(4000, -50) == MapPrefs.MaxZoom
+              && MapPrefs.ZoomedBySteps(150, 0) == 150 && MapPrefs.ZoomedBySteps(double.NaN, 0) == MapPrefs.DefaultZoom,
+              "ZoomedBySteps clamps to min/max and handles zero/NaN");
+
+        // v1.13.0: ViewTarget.SuppressCombatZoom
+        var scz = new ViewTarget { Mode = TargetMode.Follow, FollowSpan = 2500, AutoZoom = false, CombatZoom = true, CombatMinSpan = 450, Ease = 0.5 };
+        for (int i = 0; i < 600; i++) scz.Step(1 / 60.0, true, 0, 0, 40, combatActive: true, combatSpread: 40);
+        Check(scz.CombatZoomActive && Math.Abs(scz.Span - 450) < 3, "SuppressCombatZoom setup enters combat zoom");
+        scz.SuppressCombatZoom();
+        Check(scz.CombatZoomSuppressed && !scz.CombatZoomActive, "SuppressCombatZoom marks suppressed and inactive");
+        for (int i = 0; i < 600; i++) scz.Step(1 / 60.0, true, 0, 0, 40, combatActive: true, combatSpread: 40);
+        Check(scz.CombatZoomSuppressed && !scz.CombatZoomActive && Math.Abs(scz.Span - 2500) < 5,
+              "SuppressCombatZoom returns smoothly to FollowSpan during active combat (" + scz.Span.ToString("0") + ")");
+        // End combat and wait past CombatHoldSeconds -> suppression clears automatically
+        for (int i = 0; i < 240; i++) scz.Step(1 / 60.0, true, 0, 0, 40, combatActive: false, combatSpread: 40);
+        Check(!scz.CombatZoomSuppressed, "SuppressCombatZoom clears automatically after combat ends and hold expires");
+        for (int i = 0; i < 600; i++) scz.Step(1 / 60.0, true, 0, 0, 40, combatActive: true, combatSpread: 40);
+        Check(scz.CombatZoomActive && Math.Abs(scz.Span - 450) < 3, "later fight zooms in again after suppression cleared");
+        scz.SuppressCombatZoom();
+        scz.ClearCombatZoomSuppression();
+        Check(!scz.CombatZoomSuppressed, "ClearCombatZoomSuppression clears immediately");
+        scz.Step(1 / 60.0, true, 0, 0, 40, combatActive: true, combatSpread: 40);
+        Check(scz.CombatZoomActive, "ClearCombatZoomSuppression restores combat zoom immediately");
     }
 }

@@ -474,6 +474,7 @@ namespace TimeLightMap
         double _autoSpan, _combatSpan, _combatHold;
         double _commitLogSpan;
         bool _commitReady;
+        bool _combatSuppressed;
 
         public double Cx => _cx.Value;
         public double Cz => _cz.Value;
@@ -482,8 +483,21 @@ namespace TimeLightMap
         public double AimCx, AimCz, AimSpan;      // where it is heading
         public bool AtRest = true;
         public bool CombatZoomActive { get; private set; }
+        public bool CombatZoomSuppressed => _combatSuppressed;
         public bool BarrierActive { get; private set; }
         public bool Started => _started;
+
+        public void SuppressCombatZoom()
+        {
+            _combatSuppressed = true;
+            _combatSpan = 0;
+            CombatZoomActive = false;
+        }
+
+        public void ClearCombatZoomSuppression()
+        {
+            _combatSuppressed = false;
+        }
         /// <summary>Begun cold (no Start) with nobody to follow yet: the first point that comes is a cut, not a sweep from
         /// the origin.</summary>
         public bool WaitingForPoint { get; private set; }
@@ -508,6 +522,7 @@ namespace TimeLightMap
             Mode = TargetMode.None;
             _started = _heightStarted = _havePoint = _commitReady = false;
             _autoSpan = _combatSpan = _combatHold = _commitLogSpan = 0;
+            _combatSuppressed = false;
             CombatZoomActive = BarrierActive = false;
             AtRest = true;
             WaitingForPoint = false;
@@ -538,13 +553,18 @@ namespace TimeLightMap
             {
                 if (combatActive) _combatHold = CombatHoldSeconds;
                 else if (_combatHold > 0) _combatHold = Math.Max(0, _combatHold - stepDt);
+                if (!combatActive && _combatHold <= 0) _combatSuppressed = false;
             }
-            else _combatHold = 0;
+            else
+            {
+                _combatHold = 0;
+                _combatSuppressed = false;
+            }
 
             double baseSpan = FollowSpan;
             double effCombatSpread = combatSpread >= 0 && double.IsFinite(combatSpread) ? combatSpread
                 : (spread >= 0 && double.IsFinite(spread) ? spread : -1);
-            bool combatZoomNow = CombatZoom && _combatHold > 0 && havePoint && effCombatSpread >= 0 && !(SpanFactor > 1.01);
+            bool combatZoomNow = CombatZoom && !_combatSuppressed && _combatHold > 0 && havePoint && effCombatSpread >= 0 && !(SpanFactor > 1.01);
             CombatZoomActive = combatZoomNow;
             bool autoActive = !combatZoomNow && AutoZoom && havePoint && spread >= 0 && double.IsFinite(spread) && !(SpanFactor > 1.01);
             if (combatZoomNow)

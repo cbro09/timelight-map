@@ -151,6 +151,9 @@ namespace TimeLightMap
             // The map's hotkeys: the keys the game leaves (after the console, the windows and the interface took theirs).
             Try("GameLoop.GameKey (the map's hotkeys)", HotkeyPatch.Apply(harmony));
 
+            // Free-placement click-and-drag and hover mouse wheel zoom on the minimap.
+            Try("PlayerInterface mouse (free drag and hover wheel zoom)", MapInputPatch.Apply(harmony));
+
             // The game's own world-anchored HUD pieces stay off the map rectangle (name tags, task bars, item labels, damage numbers).
             foreach (var (typeName, method) in new[]
                      {
