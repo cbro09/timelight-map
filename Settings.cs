@@ -118,7 +118,7 @@ namespace TimeLightMap
         [Setting("Walk arrows", Hint = "Small arrows on your people while they walk")]
         public bool Arrows { get; set; } = true;
 
-        [Setting("Running arrows", Hint = "Directional arrows showing where running enemies and nearby moving allies / NPCs are heading")]
+        [Setting("Running arrows", Hint = "Show moving neutral and allied units even outside stealth, plus direction arrows on moving units")]
         public bool RunArrows { get; set; } = true;
 
         [Setting("Stealth FOV", Hint = "stealth: show enemy, guard and friendly FOV cones while sneaking; on: always; off: hidden",

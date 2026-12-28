@@ -1,10 +1,15 @@
-# TimeLight Map
+# TimeLight Map [MeitouClient Only]
 
 A live 3D map in a corner of your Kenshi game window that follows your squad. It is the game world itself, rendered a
 second time from above, with your people as named dots, the routes your selected people walk, rings on the hurt,
 hostiles as red dots with smart attacker faction/type labels, moving trade caravans as emerald-green ringed diamonds,
 discovered town names, a dotted cone for where your camera looks, a scale bar, a north arrow, and optional docked
 Squad HP & Fed bars, Day/Clock, Cats, and Game Speed widgets.
+
+**Moving units** appear in amber for neutrals and cyan for allies, even outside stealth. Hostiles stay red.
+Use the Running arrows setting to toggle these movement markers. Crowded maps keep unit dots ahead of arrows.
+
+Squad names move around alerts and other labels. If a name cannot fit, the unit dot stays visible until there is room for the name again.
 
 **Map updates** highlight a location and show its distance and compass bearing from your squad. Auto keeps urgent
 reports in view while someone is down, fighting or spotted. During quiet stretches it rotates through injuries,
@@ -16,7 +21,7 @@ Shift+N big map, `=` / `-` zoom), in a small config file, or in the game's conso
 The default Medium preset draws the 3D view up to 15 times per second. The overlay updates every frame. See the [changelog](CHANGELOG.md) for details.
 
 - **Download:** [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3839458940) or the zip under [Releases](../../releases)
-- **Needs:** [MeitouClient](https://github.com/VlcekM/MeitouClient) 0.28.x through 0.43.x (tested on official stable 0.43.3, `>=0.28.0 <0.44.0`). On MeitouClient 0.27.0 use [1.11.1](../../releases/tag/v1.11.1), on 0.22.x use
+- **Needs:** [MeitouClient](https://github.com/VlcekM/MeitouClient) 0.28.0 or newer. On MeitouClient 0.27.0 use [1.11.1](../../releases/tag/v1.11.1), on 0.22.x use
   [1.4.0](../../releases/tag/v1.4.0), on 0.21.x use [1.3.1](../../releases/tag/v1.3.1), on 0.20.x use
   [1.3.0](../../releases/tag/v1.3.0), on 0.19.x use [1.1.0](../../releases/tag/v1.1.0), on 0.17.x use
   [1.0.0](../../releases/tag/v1.0.0). It does not run on stock Kenshi or RE_Kenshi.

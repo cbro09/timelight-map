@@ -14,6 +14,65 @@ static class MapLayerChecks
 
     static void Check(bool ok, string what) => _check(ok, what);
 
+    static void LabelClearanceChecks()
+    {
+        var l = new LabelLayout { Count = 1, CircleR = 187 };
+        l.Key[0] = 1;
+        (l.DotX[0], l.DotY[0], l.DotR[0], l.W[0], l.H[0]) = (255, 63, 5, 76, 22);
+        l.AddObstacle(100, 51, 240, 75);
+        l.Solve(374, 374);
+        Check(l.Shown[0] && l.Stacked[0] && (l.Y[0] + 22 <= 49 || l.Y[0] >= 77),
+            "alert blocks one inline side and circle blocks the other, move name and show a leader");
+        var first = (l.X[0], l.Y[0]);
+        l.Solve(374, 374);
+        Check(l.Shown[0] && first == (l.X[0], l.Y[0]), "same frame keeps the relocated name steady");
+        l.AddObstacle(0, 0, 374, 374);
+        l.Solve(374, 374);
+        Check(!l.Shown[0], "no clear space hides the name");
+        l.ClearObstacles();
+        l.Solve(374, 374);
+        Check(l.Shown[0] && !l.Stacked[0], "name returns inline once the alert clears");
+
+        var random = new Random(25361);
+        int shown = 0, clashes = 0, clipped = 0;
+        for (int frame = 0; frame < 500; frame++)
+        {
+            int size = 200 + random.Next(350);
+            float mid = size * 0.5f;
+            l.CircleR = frame % 2 == 0 ? mid : 0;
+            l.ClearObstacles();
+            l.AddObstacle(mid - 80, size * 0.17f - 13, mid + 65, size * 0.17f + 13);
+            l.AddObstacle(mid - 65, size - 52, mid + 65, size - 26);
+            l.AddObstacle(size - 92, 30, size - 44, 82);
+            l.Count = 2 + random.Next(LabelLayout.Max - 1);
+            for (int i = 0; i < l.Count; i++)
+            {
+                l.Key[i] = i + 1;
+                l.DotX[i] = mid + random.Next(-70, 71);
+                l.DotY[i] = (frame % 3 == 0 ? size * 0.17f : mid) + random.Next(-34, 35);
+                (l.DotR[i], l.W[i], l.H[i]) = (5, random.Next(34, 114), random.Next(15, 30));
+            }
+            l.Solve(size, size);
+            for (int i = 0; i < l.Count; i++)
+            {
+                if (!l.Shown[i]) continue;
+                shown++;
+                float x = l.X[i] - 4, y = l.Y[i], right = l.X[i] + l.W[i] + 4, bottom = y + l.H[i];
+                if (x < 0 || y < 0 || right > size || bottom > size ||
+                    (l.CircleR > 0 && !MapShape.BoxInCircle(x, y, right, bottom, mid, mid, mid))) clipped++;
+                bool Hits(float a, float b, float c, float d) =>
+                    x < c + 1 && a < right + 1 && y < d + 1 && b < bottom + 1;
+                for (int j = 0; j < i; j++)
+                    if (l.Shown[j] && Hits(l.X[j] - 4, l.Y[j], l.X[j] + l.W[j] + 4, l.Y[j] + l.H[j])) clashes++;
+                for (int j = 0; j < l.Obstacles; j++)
+                    if (Hits(l.OX0[j], l.OY0[j], l.OX1[j], l.OY1[j])) clashes++;
+            }
+        }
+        Check(shown > 3500, "crowded maps keep names visible when space permits: " + shown);
+        Check(clashes == 0, "visible bars keep clear of the HUD and each other: " + clashes);
+        Check(clipped == 0, "all visible bars stay inside the map");
+    }
+
     static void ContextChecks()
     {
         var feed = new MapContext();
@@ -62,10 +121,12 @@ static class MapLayerChecks
     {
         _check = check;
         ContextChecks();
+        LabelClearanceChecks();
         TileLists();
         Cone();
         ConeAgainstTheCamera();
         Walking();
+        MovingUnits();
         Layers();
         CaptionTags();
     }
@@ -264,6 +325,59 @@ static class MapLayerChecks
     }
 
     // ------------------------------------------------------------------------------------------------ the heading arrows
+
+    static void MovingUnits()
+    {
+        Check(!MovingNpcs.IsFoe(false, false) && MovingNpcs.IsFoe(true, false) && MovingNpcs.IsFoe(false, true),
+            "NPCs: only hostile and attacking snapshots belong to the red dot layer");
+        var movers = new MovingNpcs();
+        void Sample(int key, double x, double time, bool ally = false)
+        {
+            movers.Sample(key, x, 0, time, (float)x + 50, 60, ally, x * x);
+        }
+
+        for (int frame = 0; frame <= 8; frame++)
+        {
+            movers.BeginFrame();
+            Sample(1, frame, frame / 60.0);
+            Sample(2, 40 - frame, frame / 60.0, true);
+            Sample(3, 42, frame / 60.0);
+            Sample(4, frame % 2, frame / 60.0);
+            movers.EndFrame();
+            if (frame == 0) Check(movers.Count == 0, "NPCs: wait for motion evidence");
+        }
+        Check(movers.Count == 2, "NPCs: short runs show, stationary units and jitter stay hidden");
+        Check(!movers[0].Ally && movers[0].Key == 1 && movers[0].X == 58 && movers[0].Dx > 0.99,
+            "NPCs: a neutral runner gets an accurate position and heading");
+        Check(movers[1].Ally && movers[1].Key == 2 && movers[1].Dx < -0.99, "NPCs: ally runs the other way");
+        movers.BeginFrame();
+        Sample(1, 8, 8 / 60.0);
+        movers.EndFrame();
+        Check(movers.Count == 1 && movers[0].Key == 1, "NPCs: pause preserves a visible runner, missing unit disappears");
+        movers.BeginFrame();
+        Sample(1, 800, 0.2);
+        movers.EndFrame();
+        Check(movers.Count == 0, "NPCs: teleport clears the marker");
+
+        movers.Clear();
+        int n = MovingNpcs.Capacity + 8;
+        for (int frame = 0; frame <= 2; frame++)
+        {
+            movers.BeginFrame();
+            for (int i = n; i >= 1; i--) Sample(i, 10 * i + frame * 7, frame * 0.1);
+            movers.EndFrame();
+        }
+        Check(movers.Count == MovingNpcs.Capacity && movers.Tracked == n,
+            "NPCs: every runner is sampled even when the display is full");
+        Check(movers[0].Key == 1 && movers[movers.Count - 1].Key == MovingNpcs.Capacity,
+            "NPCs: nearest runners displace distant ones, even if encountered last");
+        movers.BeginFrame();
+        Sample(n, 10 * n + 21, 0.3);
+        movers.EndFrame();
+        Check(movers.Count == 1 && movers[0].Key == n, "NPCs: a previously crowded-out runner remains tracked");
+        movers.Clear();
+        Check(movers.Count == 0 && movers.Tracked == 0, "NPCs: disabling motion clears all markers");
+    }
 
     static void Walking()
     {

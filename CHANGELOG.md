@@ -2,6 +2,17 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.13.3 (2026-12-28)
+
+- Squad names now move around the current alert, compass, scale and other labels. If no clear spot remains, the unit dot stays visible and its name returns when space opens.
+- Waypoints share the label layout with towns, traders and hostile groups. Spacing includes the rounded ends of the dark name bars.
+
+### Moving unit fixes from 1.13.2, included in this release
+
+- Moving neutral units now show up outside stealth with Running arrows enabled. Short runs register sooner.
+- Track up to 64 moving neutral or allied dots at once, prioritizing those nearest the map center.
+- Reserve space for moving units and hostiles before drawing arrows and other details. Off-map squad members no longer use up visible dot slots.
+
 ## 1.13.1 (2026-12-26)
 
 - **Open-ended `gameVersion` (`>=0.28.0`) for survival across future MeitouClient updates:** Removed the upper `<0.52.0` cap after verifying binary compatibility and all reflection/Harmony targets against official stable **MeitouClient 0.52.0**.

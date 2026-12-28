@@ -261,6 +261,9 @@ namespace TimeLightMap
         static readonly object Gate = new object();
         static TextItem[] _front = new TextItem[MaxText], _back = new TextItem[MaxText];
         static int _frontCount, _backCount;
+        static TextItem _waypointLabel;
+        static long _waypointKey;
+        static float _scaleLeft, _scaleRight, _scaleY, _scaleHeight;
         static float _clipX, _clipY, _clipW, _clipH;
         static readonly Dictionary<string, Vector2> Sizes = new Dictionary<string, Vector2>(StringComparer.Ordinal);
         static (int Height, float Min, int Mode, float Scale, float FontSize, float UiScale) _sizesFor;
@@ -321,7 +324,9 @@ namespace TimeLightMap
         static readonly double[] _foeHx = new double[MaxHostiles], _foeHz = new double[MaxHostiles];
         static int _foeCount;
         static readonly Heading FoeWalk = new Heading();
-        static readonly Heading NpcWalk = new Heading();
+        static readonly MovingNpcs Movers = new MovingNpcs();
+        static readonly HashSet<long> TraderDots = new HashSet<long>();
+        static int _moverDots;
 
         struct FovItem
         {
@@ -335,10 +340,6 @@ namespace TimeLightMap
         static readonly double[] _sneakX = new double[Pack.Max], _sneakZ = new double[Pack.Max];
         static readonly double[] _watchX = new double[64], _watchZ = new double[64];
 
-        const int MaxNpcRun = 32;
-        static readonly float[] _npcX = new float[MaxNpcRun], _npcY = new float[MaxNpcRun], _npcPal = new float[MaxNpcRun];
-        static readonly double[] _npcHx = new double[MaxNpcRun], _npcHz = new double[MaxNpcRun];
-        static int _npcRunCount;
         static readonly RoutePlan Route = new RoutePlan();
         static readonly string[] _placeText = new string[PlaceLayout.Max];
         static readonly byte[] _placeStyle = new byte[PlaceLayout.Max];
@@ -412,6 +413,8 @@ namespace TimeLightMap
             {
                 ShapeCount = 0;
                 _backCount = 0;
+                _waypointLabel = default;
+                _scaleHeight = 0f;
                 var player = host.Player;
                 _canMeasure = player != null && player.CanMeasureUiText;
                 if (_canMeasure)
@@ -432,35 +435,41 @@ namespace TimeLightMap
                 _coneDrawn = false;
                 LastArrows = LastRoutes = LastRoutesSkipped = LastHurt = LastWaypointsDrawn = LastWaypointDots = 0;
                 LastStealthActive = false;
-                LastSneakers = LastFovCones = LastRunArrows = _fovCount = _npcRunCount = 0;
+                LastSneakers = LastFovCones = LastRunArrows = _fovCount = _moverDots = 0;
+                TraderDots.Clear();
+                Movers.BeginFrame();
                 if (v.Valid && rw >= 16 && rh >= 16 && v.Span > 0 && v.SpanZ > 0)
                 {
                     int lay = Layers;
-                    int people = Math.Min(Pack.Count, MaxPeople);
-                    int each = 4 + (MapLayers.On(lay, MapLayers.Arrows) ? 2 : 0) + (MapLayers.On(lay, MapLayers.Hurt) ? 1 : 0);
-                    _limit = MaxShapes - Math.Min(people * each, MaxShapes / 2);
                     Context.Begin(Pack.HasCentre ? Pack.CentreX : v.Cx, Pack.HasCentre ? Pack.CentreZ : v.Cz);
-                    PeopleLayout(v, rw, rh, lay, gameSeconds);      // first, so the place labels can keep off the names and dots
-                    if (MapLayers.On(lay, MapLayers.Cone)) ConeLayer(cam, v, rw, rh);
+                    PeopleLayout(v, rw, rh, lay, gameSeconds);
+                    if (MapLayers.On(lay, MapLayers.Foes)) FoesCollect(host, v, rw, rh, gameSeconds);
+                    else { _foeCount = 0; LastHostiles = 0; LastFoeLabels = 0; FoeGroups.Clear(); }
                     if (Fov != FovMode.Off || RunArrows) FovAndNpcLayer(host, v, rw, rh, gameSeconds);
+
+                    // Reserve every unit dot before spending shapes on routes, labels, cones and arrows.
+                    int each = 4 + (MapLayers.On(lay, MapLayers.Arrows) ? 2 : 0) + (MapLayers.On(lay, MapLayers.Hurt) ? 1 : 0);
+                    int unitLimit = MaxShapes - Math.Min(_people * each, MaxShapes / 2);
+                    _limit = unitLimit - _foeCount - Movers.Count;
+                    if (MapLayers.On(lay, MapLayers.Cone)) ConeLayer(cam, v, rw, rh);
+                    DrawFovWedges();
                     if (MapLayers.On(lay, MapLayers.Route)) RouteLayer(v, rw, rh);
                     if (MapLayers.On(lay, MapLayers.Route) && _waypoints != null && WaypointError == null) WaypointLayer(v, rw, rh);
                     if (MapLayers.On(lay, MapLayers.Scale)) ScaleBar(v, rw, rh);
                     if (MapLayers.On(lay, MapLayers.North)) North(v, rw, rh);
                     if (ShowClock || ShowCats || ShowSpeed) HudInfoLayer(host, rw, rh, lay);
-                    if (MapLayers.On(lay, MapLayers.Foes)) FoesCollect(host, v, rw, rh, gameSeconds);
-                    else { _foeCount = 0; LastHostiles = 0; LastFoeLabels = 0; FoeGroups.Clear(); }
-                    Places(host, v, rw, rh, lay, gameSeconds);
-                    if (_fovCount > 0 || _npcRunCount > 0) FovAndNpcDrawForeground(v, rw, rh);
-                    if (MapLayers.On(lay, MapLayers.Foes)) FoesDraw(v, rw, rh);
+                    Places(host, v, rw, rh, lay, gameSeconds, now);
+                    DrawUnitArrows(v, rw, rh);
+                    if (_fovCount > 0) DrawFovForeground();
+                    _limit = unitLimit;
+                    DrawUnitDots();
                     _limit = MaxShapes;
                     PeopleDraw(v, rw, rh);
-                    Context.Update(now);
-                    DrawContext(v, rw, rh);
                     if (ShowSquadBars) ReadSquadBarsLayer(host);
                     else _bars.Active = false;
                 }
                 else _bars.Active = false;
+                Movers.EndFrame();
                 // whole window pixels: sharp text, and a still picture gives the same controls every frame (the painter replays them)
                 for (int i = 0; i < _backCount; i++)
                 {
@@ -494,6 +503,7 @@ namespace TimeLightMap
         static void Text(string text, float x, float y, float w, float h, byte style)
         {
             if (!_canMeasure || _backCount >= MaxText || string.IsNullOrEmpty(text) || !(w > 0 && h > 0) || !Fits(x, y, w, h)) return;
+            if (!ClearOfText(x, y, w, h)) return;
             Backing(x, y, w, h);
             _back[_backCount++] = new TextItem { Text = text, X = x, Y = y, W = w, H = h, Style = style };
         }
@@ -552,7 +562,7 @@ namespace TimeLightMap
             y = ChromeY(rh);
         }
 
-        /// <summary>Reserve space for the scale and optional clock, money and speed in both label layouts.</summary>
+        // The square HUD has room above the map centre, the large map below it.
         static float ReportY(float rh) => TopCam.BigOn ? rh * 0.5f + _radius * 0.76f
             : _round ? rh * 0.5f - _radius * 0.66f : 8f + _lineGuess * 0.5f;
 
@@ -568,7 +578,10 @@ namespace TimeLightMap
                 caption = Context.ShortCaption;
                 Size(caption, out w, out h);
             }
-            if (w > width || !Fits(cx - w / 2, cy - h / 2, w, h)) return;
+            if (w > width) return;
+            if (!Fits(cx - w / 2, cy - h / 2, w, h) || !ClearOfText(cx - w / 2, cy - h / 2, w, h))
+                cy += (TopCam.BigOn ? -1f : 1f) * (h + 3f);
+            if (!Fits(cx - w / 2, cy - h / 2, w, h) || !ClearOfText(cx - w / 2, cy - h / 2, w, h)) return;
             var topic = Context.Current;
             byte style = topic switch
             {
@@ -605,31 +618,41 @@ namespace TimeLightMap
             Text(caption, cx - w / 2, cy - h / 2, w, h, style);
         }
 
-        static void AddChromeObstacle(Action<float, float, float, float> add, float rw, float rh, int lay)
+        // Leave room for the rounded ends and for snapping the HUD to whole pixels.
+        static bool ClearOfText(float x, float y, float w, float h)
         {
-            if (Context.Enabled && rw >= 150 && rh >= 140)
+            const float gap = LabelLayout.Pad, horizontal = 2f * LabelLayout.Cap + gap;
+            for (int i = 0; i < _backCount; i++)
             {
-                float cy = ReportY(rh), half = _lineGuess * 0.5f + 5f;
-                add(rw * 0.16f, cy - half, rw * 0.8f, cy + half);
+                ref var t = ref _back[i];
+                if (x < t.X + t.W + horizontal && t.X < x + w + horizontal &&
+                    y < t.Y + t.H + gap && t.Y < y + h + gap) return false;
             }
-            bool scale = MapLayers.On(lay, MapLayers.Scale);
-            bool info = ShowClock || ShowCats;
-            if (CentreChrome)
+            return true;
+        }
+
+        static void ReserveHud(in MapView v, float rw, float rh, int lay)
+        {
+            Layout.ClearObstacles();
+            Layout.CircleR = PlaceSpots.CircleR;
+            // Only fixed HUD captions have been queued. Reserve their measured bounds in both solvers.
+            for (int i = 0; i < _backCount; i++)
             {
-                if (!scale && !info && !ShowSpeed) return;
-                float topY = ChromeY(rh) - 20f;
-                if (info) topY -= _lineGuess + 6f;
-                float bottomY = ChromeY(rh) + 20f + (ShowSpeed ? _lineGuess + 6f : 0f);
-                add(rw * 0.12f, topY, rw * 0.88f, bottomY);
-                return;
+                ref var t = ref _back[i];
+                Reserve(t.X - LabelLayout.Cap, t.Y, t.X + t.W + LabelLayout.Cap, t.Y + t.H);
             }
-            if (scale || info)
+            if (_scaleHeight > 0f) Reserve(_scaleLeft - 1f, _scaleY - 6f, _scaleRight + 1f, _scaleY + 2f);
+            if (MapLayers.On(lay, MapLayers.North))
             {
-                float topY = info ? rh - (scale ? 34f : 12f) - _lineGuess - 6f : rh - 34f;
-                float maxX = info ? rw * 0.84f : rw * 0.42f;
-                add(0f, topY, maxX, rh);
+                NorthSpot(v, rw, rh, out float nx, out float ny, out _, out _);
+                Reserve(nx - 24f, ny - 26f, nx + 24f, ny + 26f);
             }
-            if (ShowSpeed) add(rw * 0.64f, rh - 34f, rw, rh);
+
+            static void Reserve(float x0, float y0, float x1, float y1)
+            {
+                Layout.AddObstacle(x0, y0, x1, y1);
+                PlaceSpots.AddObstacle(x0, y0, x1, y1);
+            }
         }
 
         /// <summary>Where the N arrow stands and points: the top right; on a round map on the rim, 40 degrees right of the top.
@@ -679,6 +702,7 @@ namespace TimeLightMap
             }
             Size(_scaleText, out float tw, out float th);
             ScaleSpot(rw, rh, len, tw, out float x0, out float y);
+            (_scaleLeft, _scaleRight, _scaleY, _scaleHeight) = (x0, x0 + len, y, th);
             Shape(Line, x0, y, x0 + len, y, 2.4f, PalChrome, 1f);
             Shape(Line, x0, y - 5f, x0, y + 1f, 2f, PalChrome, 1f);
             Shape(Line, x0 + len, y - 5f, x0 + len, y + 1f, 2f, PalChrome, 1f);
@@ -742,7 +766,7 @@ namespace TimeLightMap
                 {
                     Size(line, out float tw, out float th);
                     tw += 14f;
-                    float ty = scaleOn ? scaleY - th - 10f : (CentreChrome ? scaleY - th * 0.5f : rh - th - 6f);
+                    float ty = scaleOn ? scaleY - th - MathF.Max(10f, _scaleHeight * 0.5f + 5f) : (CentreChrome ? scaleY - th * 0.5f : rh - th - 6f);
                     float tx = CentreChrome ? rw * 0.5f - tw * 0.5f : 12f;
                     // On narrow round maps, drop the word "TIME" if the combined Day + Time + Cats pill would clip the rim.
                     if (_round && !Fits(tx, ty, tw, th) && !string.IsNullOrEmpty(clockShort))
@@ -765,7 +789,7 @@ namespace TimeLightMap
                     Size(sp, out float sw, out float sh);
                     sw += 10f;
                     float sx = CentreChrome ? rw * 0.5f - sw * 0.5f : rw - 12f - sw;
-                    float sy = CentreChrome ? scaleY + (scaleOn ? 8f : ShowClock || ShowCats ? sh * 0.5f + 4f : -sh * 0.5f)
+                    float sy = CentreChrome ? scaleY + (scaleOn ? MathF.Max(8f, _scaleHeight * 0.5f + 1f) : ShowClock || ShowCats ? sh * 0.5f + 4f : -sh * 0.5f)
                         : rh - 13f - sh * 0.5f - 2f;
                     Text(sp, sx, sy, sw, sh, StyleChrome);
                 }
@@ -919,12 +943,24 @@ namespace TimeLightMap
         /// out together by PlaceLayout round your people's names, dots and leader lines, the scale bar, the N, each other and
         /// the marks: above the mark where there is room, else the nearest free spot with a thin leader line, else dropped; a
         /// dark pill behind each. On a round map every text stays inside the circle.</summary>
-        static void Places(GameHost host, in MapView v, float rw, float rh, int lay, double gameSeconds)
+        static void Places(GameHost host, in MapView v, float rw, float rh, int lay, double gameSeconds, double now)
         {
             var pl = PlaceSpots;
             pl.ClearObstacles();
             pl.CircleR = _round ? _radius : 0f;
+            int n = MapLayers.On(lay, MapLayers.Towns) ? GamePlacesLayer(host, v, rw, rh) : 0;
+            if (n == 0) LastGamePlaces = 0;
+            if (MapLayers.On(lay, MapLayers.Traders)) TradersLayer(host, v, rw, rh, gameSeconds, MapLayers.On(lay, MapLayers.Arrows), ref n);
+            else LastTraders = 0;
+            if (MapLayers.On(lay, MapLayers.Foes) && FoeLabels != FoeLabelMode.Off) AddFoeLabels(ref n);
+            else LastFoeLabels = 0;
+
+            // All context sources have reported. Place the actual banner before fitting names.
+            Context.Update(now);
+            DrawContext(v, rw, rh);
+            ReserveHud(v, rw, rh, lay);
             var layout = Layout;
+            if (layout.Count > 0) layout.Solve(rw, rh);
             for (int j = 0; j < _people; j++)
             {
                 float r = _dotR[j] + 3f;
@@ -933,9 +969,9 @@ namespace TimeLightMap
             if (_sqNames)
                 for (int j = 0; j < layout.Count; j++)
                 {
-                    if (!(layout.W[j] > 0) || !Fits(layout.X[j], layout.Y[j], layout.W[j], layout.H[j])) continue;
+                    if (!layout.Shown[j]) continue;
                     // include the dark pill's horizontal caps so place labels never graze a squad name's pill
-                    pl.AddObstacle(layout.X[j] - 4f, layout.Y[j], layout.X[j] + layout.W[j] + 4f, layout.Y[j] + layout.H[j]);
+                    pl.AddObstacle(layout.X[j] - LabelLayout.Cap, layout.Y[j], layout.X[j] + layout.W[j] + LabelLayout.Cap, layout.Y[j] + layout.H[j]);
                     if (layout.Stacked[j])
                     {
                         float dx = layout.LeadX[j] - layout.DotX[j], dy = layout.LeadY[j] - layout.DotY[j], len = MathF.Sqrt(dx * dx + dy * dy);
@@ -944,18 +980,15 @@ namespace TimeLightMap
                             pl.AddLineObstacle(layout.DotX[j] + dx / len * from, layout.DotY[j] + dy / len * from, layout.LeadX[j], layout.LeadY[j]);
                     }
                 }
-            AddChromeObstacle(pl.AddObstacle, rw, rh, lay);
-            if (MapLayers.On(lay, MapLayers.North))
+            if (_waypointLabel.Text != null && n < PlaceLayout.Max)
             {
-                NorthSpot(v, rw, rh, out float nx, out float ny, out _, out _);
-                pl.AddObstacle(nx - 24f, ny - 26f, nx + 24f, ny + 26f);
+                var w = _waypointLabel;
+                pl.Key[n] = _waypointKey;
+                (pl.AnchorX[n], pl.AnchorY[n], pl.Above[n], pl.W[n], pl.H[n], pl.Priority[n]) = (w.X, w.Y, 12f, w.W, w.H, 10);
+                _placeText[n] = w.Text;
+                _placeStyle[n++] = StylePlace;
             }
-            int n = MapLayers.On(lay, MapLayers.Towns) ? GamePlacesLayer(host, v, rw, rh) : 0;
-            if (n == 0) LastGamePlaces = 0;
-            if (MapLayers.On(lay, MapLayers.Traders)) TradersLayer(host, v, rw, rh, gameSeconds, MapLayers.On(lay, MapLayers.Arrows), ref n);
-            else LastTraders = 0;
-            if (MapLayers.On(lay, MapLayers.Foes) && FoeLabels != FoeLabelMode.Off) AddFoeLabels(ref n);
-            else LastFoeLabels = 0;
+            for (int k = 0; k < n; k++) pl.W[k] += 2f * LabelLayout.Cap;
             pl.Count = n;
             pl.Solve(rw, rh);
             int shown = 0;
@@ -968,7 +1001,7 @@ namespace TimeLightMap
                     pl.LeadEnd(k, out float lx, out float ly);
                     Shape(Line, pl.AnchorX[k], pl.AnchorY[k], lx, ly, 1.1f, PalLead, 0f);
                 }
-                Text(_placeText[k], pl.X[k], pl.Y[k], pl.W[k], pl.H[k], _placeStyle[k]);
+                Text(_placeText[k], pl.X[k] + LabelLayout.Cap, pl.Y[k], pl.W[k] - 2f * LabelLayout.Cap, pl.H[k], _placeStyle[k]);
             }
             LastPlacesShown = shown;
             LastPlacesDropped = pl.Dropped;
@@ -1148,6 +1181,8 @@ namespace TimeLightMap
                         if (c.SquadId != 0 && !_seenTraderSquads.Add(c.SquadId)) continue;
                         string name = CaptionText.TraderLabel(c.Name, sq?.Name);
                         long trackKey = c.SquadId != 0 ? (long)c.SquadId + 1_000_000_000L : Pack.KeyOf(c);
+                        if (ShapeCount + 2 > _limit) continue;
+                        TraderDots.Add(Pack.KeyOf(c));
                         AddTraderMarker(v, rw, rh, px, py, at.X, at.Z, trackKey, name, gameSeconds, arrows, ref labelCount);
                         drawn++;
                     }
@@ -1196,7 +1231,7 @@ namespace TimeLightMap
             string name, double gameSeconds, bool arrows, ref int labelCount)
         {
             Context.Offer(Topic.Trader, wx, v.Cy, wz);
-            if (TraderWalk.Step(trackKey, wx, wz, gameSeconds, out double dx, out double dz) && arrows)
+            if (TraderWalk.Step(trackKey, wx, wz, gameSeconds, out double dx, out double dz) && arrows && ShapeCount + 4 <= _limit)
                 Arrow(v, px, py, 7.5f, dx, dz, PalTrader, rw, rh);
             Shape(Ring, px, py, 7.2f, 1.6f, 0f, PalTrader, 0f);
             Shape(Diamond, px, py, 5.0f, 0f, 0f, PalTrader, 0f);
@@ -1221,7 +1256,7 @@ namespace TimeLightMap
         /// <summary>A dark rounded pill behind a text (a wide line of the shader), so it reads on bright ground.</summary>
         static void Backing(float x, float y, float w, float h)
         {
-            float thick = h * 0.94f, inset = Math.Clamp(thick * 0.5f - 4f, 0f, w * 0.5f), cy = y + h * 0.5f;
+            float thick = h * 0.94f, inset = Math.Clamp(thick * 0.5f - LabelLayout.Cap, 0f, w * 0.5f), cy = y + h * 0.5f;
             Shape(Line, x + inset, cy, x + w - inset, cy, thick, PalBack, 0f);
         }
 
@@ -1235,7 +1270,7 @@ namespace TimeLightMap
 
         /// <summary>Collects every visible character hostile to or fighting the player (active fighters first so large
         /// crowds never hide attackers) and feeds FoeGroups so clustered red faction/type labels can be laid out with
-        /// Places before FoesDraw renders the red dots (and optional running arrows) on top.</summary>
+        /// Places before the unit dots and optional arrows are drawn on top.</summary>
         static void FoesCollect(GameHost host, in MapView v, float rw, float rh, double gameSeconds)
         {
             int drawn = 0;
@@ -1259,7 +1294,7 @@ namespace TimeLightMap
                     {
                         var c = all[i];
                         if (c == null || c.IsPlayer) continue;
-                        if (fightersOnly ? !c.FightsPlayer : (!c.HostileToPlayer || c.FightsPlayer)) continue;
+                        if (fightersOnly != c.FightsPlayer || !MovingNpcs.IsFoe(c.HostileToPlayer, c.FightsPlayer)) continue;
                         if (c.Body is { } body && (body.Dead || body.Unconscious)) continue;
                         var at = c.Position;      // the tick's position first: most are far off the picture
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
@@ -1330,12 +1365,30 @@ namespace TimeLightMap
             LastFoeLabels = added;
         }
 
-        static void FoesDraw(in MapView v, float rw, float rh)
+        static void DrawUnitArrows(in MapView v, float rw, float rh)
         {
-            if (RunArrows)
-                for (int i = _foeCount - 1; i >= 0; i--)
-                    if (_foeMove[i])
-                        Arrow(v, _foeX[i], _foeY[i], _foeFight[i] ? 5.0f : 4.3f, _foeHx[i], _foeHz[i], PalHostile, rw, rh, countAsRun: true);
+            if (!RunArrows) return;
+            for (int i = 0; i < _foeCount && ShapeCount + 2 <= _limit; i++)
+                if (_foeMove[i])
+                    Arrow(v, _foeX[i], _foeY[i], _foeFight[i] ? 5.0f : 4.3f, _foeHx[i], _foeHz[i], PalHostile, rw, rh, countAsRun: true);
+            for (int i = 0; i < Movers.Count && ShapeCount + 2 <= _limit; i++)
+            {
+                var m = Movers[i];
+                if (!TraderDots.Contains(m.Key))
+                    Arrow(v, m.X, m.Y, 3.3f, m.Dx, m.Dz, m.Ally ? PalFovFriendEdge : PalFovNeutralEdge, rw, rh, countAsRun: true);
+            }
+        }
+
+        static void DrawUnitDots()
+        {
+            int before = ShapeCount;
+            for (int i = Movers.Count - 1; i >= 0; i--)
+            {
+                var m = Movers[i];
+                if (!TraderDots.Contains(m.Key))
+                    Shape(Disc, m.X, m.Y, 3.3f, 0f, 0f, m.Ally ? PalFovFriendEdge : PalFovNeutralEdge, 0f);
+            }
+            _moverDots = ShapeCount - before;
             for (int i = _foeCount - 1; i >= 0; i--)
                 Shape(Disc, _foeX[i], _foeY[i], _foeFight[i] ? 5.0f : 4.3f, 0f, 0f, PalHostile, 0f);
         }
@@ -1345,13 +1398,13 @@ namespace TimeLightMap
             RunArrows = false;
             RunArrowError = e.GetType().Name + ": " + e.Message;
             Log.Error("topcam: running arrows switched off after an error (the other marks stay): " + e);
-            try { FoeWalk.Clear(); NpcWalk.Clear(); } catch { }
+            try { FoeWalk.Clear(); Movers.Clear(); } catch { }
             return false;
         }
 
         /// <summary>Stealth/always unit FOV cones (enemy, neutral guard, friendly/squad) and nearby moving allied/neutral
         /// NPC running arrows. Translucent FOV wedges are emitted immediately under all other marks; anchor dots, NPC
-        /// running arrows, and optional FOV facing pointers are drawn by <see cref="FovAndNpcDrawForeground"/>.</summary>
+        /// running arrows and optional FOV facing pointers are drawn later.</summary>
         static void FovAndNpcLayer(GameHost host, in MapView v, float rw, float rh, double gameSeconds)
         {
             try
@@ -1362,7 +1415,7 @@ namespace TimeLightMap
             {
                 Fov = FovMode.Off;
                 _fovCount = 0;
-                _npcRunCount = 0;
+                Movers.Clear();
                 FovError = e.GetType().Name + ": " + e.Message;
                 Log.Error("topcam: unit FOV indicators switched off after an error (the other marks stay): " + e);
             }
@@ -1408,138 +1461,116 @@ namespace TimeLightMap
             double anchorX = sneakers > 0 ? _sneakX[0] : (Pack.HasCentre ? Pack.CentreX : v.Cx);
             double anchorZ = sneakers > 0 ? _sneakZ[0] : (Pack.HasCentre ? Pack.CentreZ : v.Cz);
 
-            if (trackNpcRun)
-            {
-                try { NpcWalk.BeginFrame(); }
-                catch (Exception e) { trackNpcRun = RunArrowsFail(e); }
-            }
+            var pop = host.PopData;
+            int playerFaction = pop != null ? pop.PlayerFaction : -1;
+            var relations = pop?.Relations;
+            var all = host.Session?.CurrentSnapshot?.Characters;
 
-            try
+            if (all != null)
             {
-                var pop = host.PopData;
-                int playerFaction = pop != null ? pop.PlayerFaction : -1;
-                var relations = pop?.Relations;
-                var all = host.Session?.CurrentSnapshot?.Characters;
-
-                if (all != null)
+                for (int i = 0; i < all.Count; i++)
                 {
-                    for (int i = 0; i < all.Count; i++)
+                    var c = all[i];
+                    if (c == null || c.IsPlayer) continue;
+                    if (c.Asleep || c.Down || !c.Conscious) continue;
+                    if (c.Body is { } body && (body.Dead || body.Unconscious || body.Coma)) continue;
+
+                    var raw = c.Position;
+                    if (!float.IsFinite(raw.X) || !float.IsFinite(raw.Z)) continue;
+                    v.ToPixel(raw.X, raw.Y, raw.Z, rw, rh, out float px, out float py);
+                    if (!Inside(px, py, rw, rh, -60f)) continue;
+
+                    bool foe = MovingNpcs.IsFoe(c.HostileToPlayer, c.FightsPlayer);
+                    bool wantRun = trackNpcRun && !foe;
+                    if (!showFov && !wantRun) continue;
+                    bool hostile = foe
+                        || (showFov && relations != null && playerFaction >= 0 && c.Faction >= 0 && relations.IsHostile(c.Faction, playerFaction));
+                    bool ally = !hostile && relations != null && playerFaction >= 0 && c.Faction >= 0
+                        && relations.IsAlly(c.Faction, playerFaction);
+
+                    bool wantFov = showFov && (hostile || ally || stealthActive);
+                    if (!wantFov && !wantRun) continue;
+
+                    var at = Pack.DrawnPos(host, c);
+                    if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
+                    v.ToPixel(at.X, float.IsFinite(at.Y) ? at.Y : Ground(v, at.X, at.Z), at.Z, rw, rh, out px, out py);
+                    if (!Inside(px, py, rw, rh, -8f)) continue;
+
+                    if (wantRun && Inside(px, py, rw, rh, 0f))
                     {
-                        var c = all[i];
-                        if (c == null || c.IsPlayer) continue;
-                        if (c.Asleep || c.Down || !c.Conscious) continue;
-                        if (c.Body is { } body && (body.Dead || body.Unconscious || body.Coma)) continue;
-
-                        var raw = c.Position;
-                        if (!float.IsFinite(raw.X) || !float.IsFinite(raw.Z)) continue;
-                        v.ToPixel(raw.X, raw.Y, raw.Z, rw, rh, out float px, out float py);
-                        if (!Inside(px, py, rw, rh, -60f)) continue;
-
-                        bool hostile = c.HostileToPlayer || c.FightsPlayer
-                            || (relations != null && playerFaction >= 0 && c.Faction >= 0 && relations.IsHostile(c.Faction, playerFaction));
-                        bool ally = !hostile && relations != null && playerFaction >= 0 && c.Faction >= 0
-                            && relations.IsAlly(c.Faction, playerFaction);
-
-                        bool wantFov = showFov && (hostile || ally || stealthActive);
-                        bool wantRun = trackNpcRun && !hostile && (ally || stealthActive);
-                        if (!wantFov && !wantRun) continue;
-
-                        var at = Pack.DrawnPos(host, c);
-                        if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
-                        v.ToPixel(at.X, float.IsFinite(at.Y) ? at.Y : Ground(v, at.X, at.Z), at.Z, rw, rh, out px, out py);
-                        if (!Inside(px, py, rw, rh, -8f)) continue;
-
-                        if (wantRun && _npcRunCount < MaxNpcRun)
-                        {
-                            bool moving = false;
-                            double hx = 0, hz = 0;
-                            try { moving = NpcWalk.Step(Pack.KeyOf(c), at.X, at.Z, gameSeconds, out hx, out hz); }
-                            catch (Exception e) { trackNpcRun = RunArrowsFail(e); }
-                            if (moving)
-                            {
-                                _npcX[_npcRunCount] = px;
-                                _npcY[_npcRunCount] = py;
-                                _npcPal[_npcRunCount] = ally ? PalFovFriendEdge : PalFovNeutralEdge;
-                                _npcHx[_npcRunCount] = hx;
-                                _npcHz[_npcRunCount] = hz;
-                                _npcRunCount++;
-                            }
-                        }
-
-                        if (!wantFov) continue;
-
-                        double distSq = NearestDistSq(at.X, at.Z, sneakers, anchorX, anchorZ);
-                        // In stealth mode, keep neutral guards/bystanders within 75 m of a sneaking member so towns stay readable
-                        if (!hostile && !ally && distSq > 750.0 * 750.0) continue;
-
-                        bool alert = false;
-                        for (int w = 0; w < watchers; w++)
-                        {
-                            double wdx = raw.X - _watchX[w], wdz = raw.Z - _watchZ[w];
-                            if (wdx * wdx + wdz * wdz <= 225.0) { alert = true; break; }
-                        }
-
-                        if (alert && stealthActive) Context.Offer(Topic.Spotted, at.X, float.IsFinite(at.Y) ? at.Y : v.Cy, at.Z);
-                        float yaw = float.IsFinite(c.DrawYaw) ? c.DrawYaw : c.Yaw;
-                        if (!UnitFov.Project(v, yaw, UnitFov.DefaultRangeUnits, rw, rh, out float dx, out float dy, out float radPx)) continue;
-
-                        FovSide side = UnitFov.Classify(false, hostile, ally, alert);
-                        double score = UnitFov.PriorityScore(side, distSq);
-                        InsertFov(new FovItem
-                        {
-                            Px = px,
-                            Py = py,
-                            Dx = dx,
-                            Dy = dy,
-                            RadPx = radPx,
-                            DotR = hostile ? (c.FightsPlayer ? 5.0f : 4.3f) : 3.3f,
-                            Side = side,
-                            DrawDot = !hostile && !c.IsTrader,
-                            Score = score,
-                        });
+                        double mx = at.X - v.Cx, mz = at.Z - v.Cz;
+                        try { Movers.Sample(Pack.KeyOf(c), at.X, at.Z, gameSeconds, px, py, ally, mx * mx + mz * mz); }
+                        catch (Exception e) { trackNpcRun = RunArrowsFail(e); }
                     }
-                }
 
-                // Friendly FOV cones for your own active squad members while FOV is active
-                if (showFov)
-                {
-                    int squadN = Math.Min(Pack.Squad > 0 ? Pack.Squad : Pack.Count, 12);
-                    for (int i = 0; i < squadN; i++)
+                    if (!wantFov) continue;
+
+                    double distSq = NearestDistSq(at.X, at.Z, sneakers, anchorX, anchorZ);
+                    // In stealth mode, keep neutral guards/bystanders within 75 m of a sneaking member so towns stay readable
+                    if (!hostile && !ally && distSq > 750.0 * 750.0) continue;
+
+                    bool alert = false;
+                    for (int w = 0; w < watchers; w++)
                     {
-                        var p = Pack.Who[i];
-                        if (p == null || p.Asleep || p.Down || !p.Conscious) continue;
-                        if (p.Body is { } pb && (pb.Dead || pb.Unconscious || pb.Coma)) continue;
-                        v.ToPixel(Pack.X[i], Pack.Y[i], Pack.Z[i], rw, rh, out float px, out float py);
-                        if (!Inside(px, py, rw, rh, -8f)) continue;
-                        float yaw = float.IsFinite(p.DrawYaw) ? p.DrawYaw : p.Yaw;
-                        if (!UnitFov.Project(v, yaw, UnitFov.DefaultRangeUnits, rw, rh, out float dx, out float dy, out float radPx)) continue;
-                        double distSq = (Pack.X[i] - anchorX) * (Pack.X[i] - anchorX) + (Pack.Z[i] - anchorZ) * (Pack.Z[i] - anchorZ);
-                        InsertFov(new FovItem
-                        {
-                            Px = px,
-                            Py = py,
-                            Dx = dx,
-                            Dy = dy,
-                            RadPx = radPx,
-                            DotR = i == 0 ? 6f : 5f,
-                            Side = FovSide.Friendly,
-                            DrawDot = false,
-                            Score = UnitFov.PriorityScore(FovSide.Friendly, distSq),
-                        });
+                        double wdx = raw.X - _watchX[w], wdz = raw.Z - _watchZ[w];
+                        if (wdx * wdx + wdz * wdz <= 225.0) { alert = true; break; }
                     }
-                }
-            }
-            finally
-            {
-                if (trackNpcRun)
-                {
-                    try { NpcWalk.EndFrame(); }
-                    catch (Exception e) { RunArrowsFail(e); }
+
+                    if (alert && stealthActive) Context.Offer(Topic.Spotted, at.X, float.IsFinite(at.Y) ? at.Y : v.Cy, at.Z);
+                    float yaw = float.IsFinite(c.DrawYaw) ? c.DrawYaw : c.Yaw;
+                    if (!UnitFov.Project(v, yaw, UnitFov.DefaultRangeUnits, rw, rh, out float dx, out float dy, out float radPx)) continue;
+
+                    FovSide side = UnitFov.Classify(false, hostile, ally, alert);
+                    double score = UnitFov.PriorityScore(side, distSq);
+                    InsertFov(new FovItem
+                    {
+                        Px = px,
+                        Py = py,
+                        Dx = dx,
+                        Dy = dy,
+                        RadPx = radPx,
+                        DotR = hostile ? (c.FightsPlayer ? 5.0f : 4.3f) : 3.3f,
+                        Side = side,
+                        DrawDot = !hostile && !c.IsTrader,
+                        Score = score,
+                    });
                 }
             }
 
-            // Emit translucent FOV wedges right now (under routes, dots, and labels)
-            if (showFov && (FovLook == FovStyle.Cone || FovLook == FovStyle.Both))
+            // Friendly FOV cones for your own active squad members while FOV is active
+            if (showFov)
+            {
+                int squadN = Math.Min(Pack.Squad > 0 ? Pack.Squad : Pack.Count, 12);
+                for (int i = 0; i < squadN; i++)
+                {
+                    var p = Pack.Who[i];
+                    if (p == null || p.Asleep || p.Down || !p.Conscious) continue;
+                    if (p.Body is { } pb && (pb.Dead || pb.Unconscious || pb.Coma)) continue;
+                    v.ToPixel(Pack.X[i], Pack.Y[i], Pack.Z[i], rw, rh, out float px, out float py);
+                    if (!Inside(px, py, rw, rh, -8f)) continue;
+                    float yaw = float.IsFinite(p.DrawYaw) ? p.DrawYaw : p.Yaw;
+                    if (!UnitFov.Project(v, yaw, UnitFov.DefaultRangeUnits, rw, rh, out float dx, out float dy, out float radPx)) continue;
+                    double distSq = (Pack.X[i] - anchorX) * (Pack.X[i] - anchorX) + (Pack.Z[i] - anchorZ) * (Pack.Z[i] - anchorZ);
+                    InsertFov(new FovItem
+                    {
+                        Px = px,
+                        Py = py,
+                        Dx = dx,
+                        Dy = dy,
+                        RadPx = radPx,
+                        DotR = i == 0 ? 6f : 5f,
+                        Side = FovSide.Friendly,
+                        DrawDot = false,
+                        Score = UnitFov.PriorityScore(FovSide.Friendly, distSq),
+                    });
+                }
+            }
+            LastFovCones = _fovCount;
+        }
+
+        static void DrawFovWedges()
+        {
+            if (FovLook == FovStyle.Cone || FovLook == FovStyle.Both)
             {
                 for (int i = 0; i < _fovCount; i++)
                 {
@@ -1547,7 +1578,6 @@ namespace TimeLightMap
                     Shape(FovCone, it.Px, it.Py, it.Dx, it.Dy, it.RadPx, FovFillPal(it.Side), UnitFov.CosHalfAngle);
                 }
             }
-            LastFovCones = _fovCount;
         }
 
         static double NearestDistSq(double x, double z, int sneakers, double fallbackX, double fallbackZ)
@@ -1599,13 +1629,8 @@ namespace TimeLightMap
 
         /// <summary>Draws foreground elements of FOV and moving NPCs: neutral/friendly anchor dots, NPC running arrows,
         /// alert rings, and directional FOV facing pointers when <see cref="FovLook"/> is Arrow or Both.</summary>
-        static void FovAndNpcDrawForeground(in MapView v, float rw, float rh)
+        static void DrawFovForeground()
         {
-            for (int i = 0; i < _npcRunCount; i++)
-            {
-                Arrow(v, _npcX[i], _npcY[i], 3.3f, _npcHx[i], _npcHz[i], _npcPal[i], rw, rh, countAsRun: true);
-                Shape(Disc, _npcX[i], _npcY[i], 3.3f, 0f, 0f, _npcPal[i], 0f);
-            }
             bool drawPointer = FovLook == FovStyle.Arrow || FovLook == FovStyle.Both;
             for (int i = 0; i < _fovCount; i++)
             {
@@ -1749,8 +1774,8 @@ namespace TimeLightMap
                     {
                         string caption = CaptionText.Escape(w.Name);
                         Size(caption, out float tw, out float th);
-                        float tx = ex - tw * 0.5f, ty = ey - 10f - th;
-                        Text(caption, tx, ty, tw, th, StylePlace);
+                        _waypointKey = PlaceLayout.KeyOf(caption, w.X[^1], w.Z[^1]);
+                        _waypointLabel = new TextItem { Text = caption, X = ex, Y = ey, W = tw, H = th };
                     }
                 }
                 LastWaypointsDrawn = n - start;
@@ -1867,7 +1892,7 @@ namespace TimeLightMap
         {
             var layout = Layout;
             bool names = MapLayers.On(lay, MapLayers.Names), arrows = MapLayers.On(lay, MapLayers.Arrows), hurt = MapLayers.On(lay, MapLayers.Hurt);
-            int n = Math.Min(Pack.Count, MaxPeople), k = 0, labels = 0;
+            int n = Pack.Count, k = 0, labels = 0;
             bool squads = Pack.Squad > 0;
             if (arrows)
             {
@@ -1898,7 +1923,8 @@ namespace TimeLightMap
                     catch (Exception e) { arrows = ArrowsFail(e); }
                 }
                 v.ToPixel(Pack.X[i], Pack.Y[i], Pack.Z[i], rw, rh, out float px, out float py);
-                if (!Inside(px, py, rw, rh, -8f)) continue;
+                // Off-map members still contribute to squad context without using visible dot slots.
+                if (k >= MaxPeople || !Inside(px, py, rw, rh, -8f)) continue;
                 bool inSquad = !squads || i < Pack.Squad;
                 if (!inSquad) others++;
                 _packOf[k] = i;
@@ -1923,16 +1949,7 @@ namespace TimeLightMap
                 catch (Exception e) { arrows = ArrowsFail(e); }
             }
             _people = k;
-            layout.CircleR = _round ? _radius : 0f;
-            layout.ClearObstacles();
-            AddChromeObstacle(layout.AddObstacle, rw, rh, lay);
-            if (MapLayers.On(lay, MapLayers.North))
-            {
-                NorthSpot(v, rw, rh, out float nx, out float ny, out _, out _);
-                layout.AddObstacle(nx - 24f, ny - 26f, nx + 24f, ny + 26f);
-            }
             layout.Count = labels;
-            if (labels > 0) layout.Solve(rw, rh);
             LastSquad = k - others;
             LastOthers = others;
             (_sqNames, _sqArrows, _sqHurt) = (names && labels > 0, arrows, hurt);
@@ -1952,7 +1969,7 @@ namespace TimeLightMap
             if (names)
                 for (int j = 0; j < layout.Count; j++)      // leader lines under everything else
                 {
-                    if (!layout.Stacked[j]) continue;
+                    if (!layout.Shown[j] || !layout.Stacked[j]) continue;
                     float dx = layout.LeadX[j] - layout.DotX[j], dy = layout.LeadY[j] - layout.DotY[j], len = MathF.Sqrt(dx * dx + dy * dy);
                     float from = layout.DotR[j] + 1.5f;
                     if (len <= from + 2f) continue;
@@ -1980,7 +1997,7 @@ namespace TimeLightMap
                 bool out_ = c.Body is { } body && (body.Unconscious || body.Coma);
                 Shape(out_ ? Hollow : Disc, _dotX[j], _dotY[j], _dotR[j], 2.2f, 0f, DotPalette(j), 0f);
                 int l = _labelOf[j];
-                if (names && l >= 0 && !string.IsNullOrEmpty(_captionOf[l]))
+                if (names && l >= 0 && layout.Shown[l] && !string.IsNullOrEmpty(_captionOf[l]))
                 {
                     Text(_captionOf[l], layout.X[l], layout.Y[l], layout.W[l], layout.H[l], IsLeader(j) ? StyleLeader : StyleName);
                 }
@@ -2180,7 +2197,7 @@ namespace TimeLightMap
             Walk.Clear();
             TraderWalk.Clear();
             FoeWalk.Clear();
-            NpcWalk.Clear();
+            Movers.Clear();
             Layout.Forget();
             PlaceSpots.Forget();
         }
@@ -2296,10 +2313,10 @@ namespace TimeLightMap
                 case "npcarrows":
                 {
                     if (a.Count != 2 || !MapPrefs.OnOff(a[1], out bool on))
-                        return "usage: topcam runarrows on|off   (directional arrows on running enemies and nearby moving allies / NPCs)";
+                        return "usage: topcam runarrows on|off   (moving neutral and allied dots, plus direction arrows on moving units)";
                     RunArrows = on;
                     if (on) RunArrowError = null;
-                    else { FoeWalk.Clear(); NpcWalk.Clear(); }
+                    else { FoeWalk.Clear(); Movers.Clear(); }
                     return "";
                 }
                 case "fov":
@@ -2463,7 +2480,8 @@ namespace TimeLightMap
               .Append(",\"error\":").Append(MapMath.JsonText(ArrowError)).Append('}');
             sb.Append(",\"runArrows\":{\"on\":").Append(RunArrows ? "true" : "false")
               .Append(",\"drawn\":").Append(LastRunArrows)
-              .Append(",\"tracked\":").Append(FoeWalk.Count + NpcWalk.Count)
+              .Append(",\"npcDots\":").Append(_moverDots)
+              .Append(",\"tracked\":").Append(FoeWalk.Count + Movers.Tracked)
               .Append(",\"error\":").Append(MapMath.JsonText(RunArrowError)).Append('}');
             sb.Append(",\"fov\":{\"mode\":").Append(MapMath.JsonText(MapPrefs.FovWord(Fov)))
               .Append(",\"style\":").Append(MapMath.JsonText(MapPrefs.FovStyleWord(FovLook)))

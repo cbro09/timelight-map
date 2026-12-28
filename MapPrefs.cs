@@ -451,7 +451,7 @@ namespace TimeLightMap
             new Opt("places", "on", "names of the towns and places you have discovered"),
             new Opt("cone", "on", "the dotted cone showing where the main camera looks"),
             new Opt("arrows", "on", "small arrows on your people while they walk"),
-            new Opt("runarrows", "on", "directional arrows on running enemies and nearby moving allies / NPCs"),
+            new Opt("runarrows", "on", "moving neutral and allied dots, plus direction arrows on moving units"),
             new Opt("fov", "stealth", "stealth (enemy, guard and friendly FOV cones while sneaking) | on (always) | off"),
             new Opt("fovstyle", "cone", "cone (translucent sight wedge) | arrow (facing pointer) | both (cone + pointer)"),
             new Opt("routes", "on", "where your selected people are walking to (their path and its end)"),

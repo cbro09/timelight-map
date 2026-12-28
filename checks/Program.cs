@@ -608,13 +608,13 @@ static class Program
             trials++;
             for (int i = 0; i < n; i++)
             {
+                if (!l.Shown[i]) continue;
                 if (l.X[i] < 0 || l.Y[i] < 0 || l.X[i] + l.W[i] > W || l.Y[i] + l.H[i] > H) outside++;
                 for (int j = i + 1; j < n; j++)
-                    if (Hit(l.X[i], l.Y[i], l.W[i], l.H[i], l.X[j], l.Y[j], l.W[j], l.H[j])) overlaps++;
+                    if (l.Shown[j] && Hit(l.X[i] - 4, l.Y[i], l.W[i] + 8, l.H[i], l.X[j] - 4, l.Y[j], l.W[j] + 8, l.H[j])) overlaps++;
             }
         }
         Check(outside == 0, "random crowds: every name inside the picture (" + outside + " outside in " + trials + " crowds)");
-        Console.WriteLine("info  random crowds: " + overlaps + " overlapping name pairs in " + trials + " crowds of 2 to 12 (0 is the aim; a crowd wider than the room beside it can leave some)");
-        Check(overlaps <= trials / 20, "random crowds: overlapping names are rare (" + overlaps + ")");
+        Check(overlaps == 0, "random crowds: no overlapping visible name bars (" + overlaps + ")");
     }
 }

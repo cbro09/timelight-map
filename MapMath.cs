@@ -708,6 +708,7 @@ namespace TimeLightMap
     internal sealed class LabelLayout
     {
         public const int Max = 40, MaxObstacles = 8, SplitAt = 6;
+        public const float Cap = 4f;          // backing beyond each horizontal edge of the text
         public const float Gap = 4f;          // dot edge to its name
         public const float Pad = 2f;          // least clear space between two names
         public const float Hyst = 6f;
@@ -733,7 +734,9 @@ namespace TimeLightMap
         // out
         public readonly float[] X = new float[Max], Y = new float[Max];
         public readonly float[] LeadX = new float[Max], LeadY = new float[Max];
-        public readonly bool[] Stacked = new bool[Max], Left = new bool[Max];
+        public readonly bool[] Stacked = new bool[Max], Left = new bool[Max], Shown = new bool[Max];
+        readonly PlaceLayout _retry = new PlaceLayout();
+        readonly int[] _retryIndex = new int[Max];
         public int Clusters;
 
         Dictionary<long, long> _prevRoot = new Dictionary<long, long>(), _nextRoot = new Dictionary<long, long>();
@@ -757,6 +760,7 @@ namespace TimeLightMap
 
         public void Forget()
         {
+            _retry.Forget();
             _prevRoot.Clear();
             _prevInlineLeft.Clear();
             _prevColumnLeft.Clear();
@@ -888,6 +892,8 @@ namespace TimeLightMap
                 if (round == 4) Place(n, rectW, rectH);
             }
 
+            ResolveConflicts(rectW, rectH);
+
             // what the next frame remembers
             _nextRoot.Clear();
             _nextInlineLeft.Clear();
@@ -910,6 +916,59 @@ namespace TimeLightMap
             (_prevRoot, _nextRoot) = (_nextRoot, _prevRoot);
             (_prevInlineLeft, _nextInlineLeft) = (_nextInlineLeft, _prevInlineLeft);
             (_prevColumnLeft, _nextColumnLeft) = (_nextColumnLeft, _prevColumnLeft);
+        }
+
+        // Both inline sides can fail. Tucking a column into a circle can also move
+        // its final rows over a banner or a neighbouring column. Keep the good rows
+        // fixed, then search around each remaining dot using the full backing width.
+        void ResolveConflicts(float rw, float rh)
+        {
+            int pending = 0;
+            for (int i = 0; i < Count; i++)
+            {
+                float x0 = X[i] - Cap, x1 = X[i] + W[i] + Cap, y0 = Y[i], y1 = Y[i] + H[i];
+                bool ok = W[i] > 0 && H[i] > 0 && InBounds(x0, y0, x1, y1, rw, rh);
+                for (int j = 0; ok && j < Count; j++)
+                {
+                    if (j < i && Shown[j] && Overlap(x0 - Pad, y0 - Pad, x1 + Pad, y1 + Pad,
+                        X[j] - Cap, Y[j], X[j] + W[j] + Cap, Y[j] + H[j]))
+                        ok = false;
+                    if (BoxDot(x0, y0, x1, y1, DotX[j], DotY[j], DotR[j] - 0.01f)) ok = false;
+                }
+                Shown[i] = ok;
+                if (!ok) _retryIndex[pending++] = i;
+            }
+            if (pending == 0) { _retry.Forget(); return; }
+
+            var retry = _retry;
+            retry.ClearObstacles();
+            retry.CircleR = CircleR;
+            for (int o = 0; o < Obstacles; o++)
+                retry.AddObstacle(OX0[o], OY0[o], OX1[o], OY1[o]);
+            for (int i = 0; i < Count; i++)
+            {
+                float r = DotR[i];
+                retry.AddObstacle(DotX[i] - r, DotY[i] - r, DotX[i] + r, DotY[i] + r);
+                if (Shown[i]) retry.AddObstacle(X[i] - Cap, Y[i], X[i] + W[i] + Cap, Y[i] + H[i]);
+            }
+            retry.Count = pending;
+            for (int k = 0; k < pending; k++)
+            {
+                int i = _retryIndex[k];
+                retry.Key[k] = Key[i];
+                (retry.AnchorX[k], retry.AnchorY[k], retry.Above[k]) = (DotX[i], DotY[i], DotR[i] + Gap);
+                (retry.W[k], retry.H[k]) = (W[i] + 2f * Cap, H[i]);
+            }
+            retry.Solve(rw, rh);
+            for (int k = 0; k < pending; k++)
+            {
+                if (!retry.Shown[k]) continue;
+                int i = _retryIndex[k];
+                (X[i], Y[i]) = (retry.X[k] + Cap, retry.Y[k]);
+                Shown[i] = Stacked[i] = true;
+                Left[i] = X[i] + W[i] * 0.5f < DotX[i];
+                retry.LeadEnd(k, out LeadX[i], out LeadY[i]);
+            }
         }
 
         void Place(int n, float rectW, float rectH)
@@ -1154,6 +1213,10 @@ namespace TimeLightMap
         public const double JumpUnits = 400;                  // a step this long between two looks: a load or a teleport
         public const double GapSeconds = 3;                   // no look for this many game seconds: learnt again
         public const int ForgetFrames = 600;                  // a man not seen for this many frames is forgotten
+        // A runner's dot needs a shorter warm-up than an arrow on an existing marker.
+        readonly double _startGround;
+        public Heading(double startGround = OnGround) => _startGround = startGround;
+
         const int Samples = 24;
         const double SampleEvery = Window / 16;
 
@@ -1229,13 +1292,19 @@ namespace TimeLightMap
             }
             if (dtg > 1e-4)
             {
+                if (sx == 0 && sz == 0 && k.Vx == 0 && k.Vz == 0)
+                {
+                    // Town crowds often include hundreds of stationary bystanders.
+                    k.Reset(x, z, t);
+                    return false;
+                }
                 double a = 1 - Math.Exp(-dtg / Smooth);
                 k.Vx += (sx / dtg - k.Vx) * a;
                 k.Vz += (sz / dtg - k.Vz) * a;
                 (k.X, k.Z, k.T) = (x, z, t);
                 if (t - k.LastSampleT >= SampleEvery - 1e-9) k.Push(x, z, t);
                 double speed = Math.Sqrt(k.Vx * k.Vx + k.Vz * k.Vz), ground = k.Ground(x, z, t);
-                k.Moving = k.Moving ? speed >= OffSpeed && ground >= OffGround : speed >= OnSpeed && ground >= OnGround;
+                k.Moving = k.Moving ? speed >= OffSpeed && ground >= OffGround : speed >= OnSpeed && ground >= _startGround;
             }
             if (!k.Moving) return false;
             double v = Math.Sqrt(k.Vx * k.Vx + k.Vz * k.Vz);
@@ -1252,6 +1321,50 @@ namespace TimeLightMap
             foreach (var kv in _tracks)
                 if (_frame - kv.Value.Seen > ForgetFrames) _drop.Add(kv.Key);
             foreach (long key in _drop) _tracks.Remove(key);
+        }
+    }
+
+    /// <summary>Visible moving NPCs, nearest to the map center first. Every candidate gets a motion
+    /// sample even when the display is full, so new arrivals can displace distant runners immediately.</summary>
+    internal sealed class MovingNpcs
+    {
+        public const int Capacity = 64;
+        public readonly record struct Marker(long Key, float X, float Y, double Dx, double Dz, bool Ally, double DistanceSq);
+        readonly Marker[] _items = new Marker[Capacity];
+        readonly Heading _walk = new Heading(Heading.OffGround);
+        public int Count { get; private set; }
+        public int Tracked => _walk.Count;
+        public Marker this[int i] => _items[i];
+
+        public void Clear()
+        {
+            Count = 0;
+            _walk.Clear();
+        }
+
+        public void BeginFrame()
+        {
+            Count = 0;
+            _walk.BeginFrame();
+        }
+
+        public void EndFrame() => _walk.EndFrame();
+
+        // Only the two snapshot flags used by FoesCollect transfer ownership to the red dot layer.
+        public static bool IsFoe(bool hostile, bool fighting) => hostile || fighting;
+
+        public void Sample(long key, double x, double z, double time, float px, float py, bool ally, double distanceSq)
+        {
+            if (!_walk.Step(key, x, z, time, out double dx, out double dz)) return;
+            if (Count == Capacity && distanceSq >= _items[Capacity - 1].DistanceSq) return;
+            int i = Math.Min(Count, Capacity - 1);
+            while (i > 0 && distanceSq < _items[i - 1].DistanceSq)
+            {
+                _items[i] = _items[i - 1];
+                i--;
+            }
+            _items[i] = new Marker(key, px, py, dx, dz, ally, distanceSq);
+            if (Count < Capacity) Count++;
         }
     }
 
@@ -1550,7 +1663,7 @@ namespace TimeLightMap
     /// </summary>
     internal sealed class PlaceLayout
     {
-        public const int Max = 48, MaxObstacles = 160, MaxLineObstacles = 48;
+        public const int Max = 48, MaxObstacles = 192, MaxLineObstacles = 48;
         public const float Pad = 3f;            // clear space round a text
         public const float Edge = 2f;           // texts stay this far inside the picture
         public const float Step = 16f;          // the rings' spacing, pixels

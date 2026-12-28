@@ -1,4 +1,4 @@
-TimeLight Map 1.12.0
+TimeLight Map 1.13.3
 ====================
 
 A live 3D map in a corner of the game window, for MeitouClient.
@@ -26,7 +26,7 @@ in a small config file, or in the game's console.
 REQUIREMENTS
 ------------
 
-  - MeitouClient 0.28.x, 0.29.x or 0.30.x (the open-source engine that runs the Kenshi game files).
+  - MeitouClient 0.28.0 or newer (the open-source engine that runs the Kenshi game files).
     On MeitouClient 0.22.x use TimeLight Map 1.4.0; on 0.21.x use 1.3.1; on 0.20.x use 1.3.0; on 0.19.x use 1.1.0; on
     0.17.x use 1.0.0.
   - It does NOT run on stock Kenshi or on RE_Kenshi. Those ignore the code; nothing happens there.
@@ -53,7 +53,7 @@ INSTALL
      N shows and hides it, Shift+N makes it big, = and - zoom.
 
   The game's log output then has the line:
-         mod       timelight-map: TimeLight Map 1.12.0 ready: 8 patches, 0 failed; ...
+         mod       timelight-map: TimeLight Map 1.13.3 ready: ... patches, 0 failed; ...
 
   To remove the mod: untick it, or delete the folder. The mod keeps no data in your saves. The game itself notes
   which code mods a save was made with and tells you once when that list has changed; the save loads either way.
@@ -62,15 +62,13 @@ INSTALL
 THE FILE IS CALLED Meitou.Tests.dll. WHY?
 -----------------------------------------
 
-The map needs parts of the engine that MeitouClient 0.28 through 0.30 keep internal (its renderer and its HUD). The engine lets
+The map needs parts of the engine that MeitouClient keeps internal (its renderer and its HUD). The engine lets
 exactly one assembly name see those parts: "Meitou.Tests", the name of its own test project. So the mod's DLL carries
 that name. It contains no tests and nothing of MeitouClient's; it is this mod's own code, and the source is in
 the project repository. What this means for you:
 
-  - The mod is tied to MeitouClient 0.28.x through 0.30.x. Internal parts change without notice; a new MeitouClient release may need
-    a new build of this mod. The mod declares the versions it accepts (">=0.28.0 <0.31.0"); outside them the game
-    leaves it out with a notice instead of crashing. On a later release a part that no longer fits switches itself off
-    and says so in the log.
+  - The manifest accepts MeitouClient 0.28.0 and later. Internal parts may change, so a future release
+    could require a new build of the mod.
   - If a later MeitouClient closes this door, the mod will need another way in.
   - Another mod that uses the same trick ships a file of the same name in its own folder. By the engine's loader each
     mod gets its own copy, so that should work, but it has not been tried.
@@ -157,8 +155,8 @@ game and type  topcam save file  to write the file from what you see.
   places       on | off                                          on           names of discovered towns and places
   cone         on | off                                          on           the main camera's dotted view cone
   arrows       on | off                                          on           small arrows on your people while they walk
-  runarrows    on | off                                          on           directional arrows on running enemies and
-                                                                              nearby moving allies / NPCs
+  runarrows    on | off                                          on           moving neutral and allied dots, plus
+                                                                              movement arrows on NPCs and enemies
   fov          stealth | on | off                                stealth      stealth: enemy, guard and friendly FOV cones
                                                                               while sneaking; on: always; off: hidden
   fovstyle     cone | arrow | both                               cone         cone: translucent sight wedge; arrow: facing
@@ -263,7 +261,7 @@ Single kinds of mark (all on at first):
                                     scale: the scale bar              north: the N arrow
   topcam cone off                   the same as  topcam layer cone off  (also: places, hostiles, traders)
   topcam foelabels auto             auto (attackers only) | on (all visible hostiles) | off (dots only)
-  topcam runarrows on               arrows on running enemies and nearby moving allies / NPCs;  topcam runarrows off
+  topcam runarrows on               moving neutral units appear in amber and allies in cyan, even outside stealth
   topcam fov stealth                stealth (FOV cones while sneaking) | on (always) | off (hidden)
   topcam fovstyle cone              cone (translucent sight wedge) | arrow (facing pointer) | both (wedge + pointer)
   topcam squadbars on               docked Squad HP & Fed bars beside the map;  topcam squadbars off
@@ -315,7 +313,9 @@ KNOWN LIMITS
   - A hurt ring goes by the worse of a character's blood and their most hurt body part: orange below 60 %, red below 30 %.
   - Town and place names come from the game's own map knowledge: a place appears once discovered, under its
     "unexplored" name until you have visited it. Nests and camps are not named. Zoomed out beyond 2 km, only towns.
-  - At most 48 of your people are drawn (40 with names), 40 hostiles and 48 place labels. A label with no free room is
+  - Up to 48 of your people (40 with names), 48 hostiles and 64 moving allies or neutrals can appear.
+    When there are more movers the nearest to the map center stay visible. Direction arrows may disappear
+    before dots on a crowded map. Up to 48 place labels can appear. A label with no free room is
     not drawn (its diamond stays). On a round map, text that would cross the circle's edge is left out.
   - When you hide the game's interface (F7, or hud hide in the console), the whole map hides with it and comes back
     with it. To keep the map on screen without the interface: topcam hidewithui off (or hidewithui = off). The map's
