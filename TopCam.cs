@@ -1003,7 +1003,8 @@ namespace TimeLightMap
         /// 7 filled triangle, 8 the same fading away from its first corner (to 0.35 of its strength at the far side): the
         /// corners are a.xy, a.zw and (b.y, b.w), no casing (the view cone's fan).
         /// 9 analytic circular FOV sector (a = apex, unit direction; b.y radius px, b.w cos(halfAngle)), soft radial fill
-        /// with a crisp edge and arc rim. The palette has 32 slots.
+        /// with a crisp edge and arc rim. Kind 10 holds three unit dots in a.xy, a.zw and b.yw.
+        /// b.z holds their style nibbles (CrowdDots). The palette has 32 slots.
         /// uLook.x: a round map (outside the circle the map is see-through; the pipeline blends), uLook.y: a frame (a dark
         /// outer line and a light inner one along the edge, square or round).</summary>
         public const string FullFragment = """
@@ -1057,6 +1058,27 @@ namespace TimeLightMap
                     int kind = int(b.x + 0.5);
                     float fill = 0.0;
                     float dark = 0.0;
+                    if (kind == 10)
+                    {
+                        int styles = int(b.z);
+                        for (int k = 0; k < 3; k++)
+                        {
+                            int code = (styles >> (k * 4)) & 15;
+                            if (code == 0) break;
+                            vec2 q = p - (k == 0 ? a.xy : (k == 1 ? a.zw : b.yw));
+                            if (abs(q.x) > 7.0 || abs(q.y) > 7.0) continue;
+                            int style = code & 7;
+                            float radius = style == 1 ? 4.3 : (style == 2 ? 5.0 : 3.3);
+                            vec4 colour = uPal[style <= 2 ? 2 : (style == 3 ? 20 : 22)];
+                            float dist = length(q);
+                            float d = dist - radius;
+                            c = mix(c, vec3(0.03, 0.03, 0.035), (1.0 - smoothstep(0.7, 1.7, d)) * 0.85 * colour.a);
+                            c = mix(c, colour.rgb, (1.0 - smoothstep(-0.5, 0.5, d)) * colour.a);
+                            if ((code & 8) != 0)
+                                c = mix(c, vec3(1.0), (1.0 - smoothstep(1.0, 2.1, dist)) * colour.a);
+                        }
+                        continue;
+                    }
                     if (kind <= 3)
                     {
                         vec2 q = p - a.xy;

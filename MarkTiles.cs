@@ -25,6 +25,28 @@ internal sealed class MarkTiles
             float size = shapes[o + 5], param = shapes[o + 7];
             // Match the conservative early rejects in FullFragment, with an extra pixel for rounding.
             float left = x, top = y, right = x, bottom = y, pad;
+            if (kind == CrowdDots.Kind)
+            {
+                // One packed entry can span distant cells. Include only the tiles touched by
+                // a marker and never insert the same entry twice into a shared tile.
+                ulong mask = 0;
+                for (int k = 0; k < CrowdDots.PerShape; k++)
+                {
+                    float px = k == 0 ? x : k == 1 ? z : size, py = k == 0 ? y : k == 1 ? w : param;
+                    int xMin = (int)Math.Clamp((px - 8) * sx, 0, Side - 1);
+                    int yMin = (int)Math.Clamp((py - 8) * sy, 0, Side - 1);
+                    int xMax = (int)Math.Clamp((px + 8) * sx, 0, Side - 1);
+                    int yMax = (int)Math.Clamp((py + 8) * sy, 0, Side - 1);
+                    for (int yCell = yMin; yCell <= yMax; yCell++)
+                    for (int t = yCell * Side + xMin; t <= yCell * Side + xMax; t++)
+                    {
+                        ulong bit = 1UL << t;
+                        if ((mask & bit) == 0) Add(t, i);
+                        mask |= bit;
+                    }
+                }
+                continue;
+            }
             if (kind <= 3) pad = z + w + 4;
             else if (kind <= 5)
             {
@@ -48,11 +70,14 @@ internal sealed class MarkTiles
             int y1 = (int)Math.Clamp((bottom + pad) * sy, 0, Side - 1);
             for (int row = y0; row <= y1; row++)
             for (int tile = row * Side + x0; tile <= row * Side + x1; tile++)
-            {
-                int n = (int)Data[tile]++;
-                if (n < Capacity)
-                    Data[TileCount + tile * (Capacity / 3) + n / 3] += i << (8 * (n % 3));
-            }
+                Add(tile, i);
         }
+    }
+
+    void Add(int tile, int i)
+    {
+        int n = (int)Data[tile]++;
+        if (n < Capacity)
+            Data[TileCount + tile * (Capacity / 3) + n / 3] += i << (8 * (n % 3));
     }
 }

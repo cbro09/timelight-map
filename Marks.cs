@@ -149,7 +149,7 @@ namespace TimeLightMap
     /// </summary>
     internal static class Marks
     {
-        public const int MaxShapes = 256, MaxPeople = 48, MaxHostiles = 48, MaxTraders = 24, MaxText = 96, MaxRouteShapes = 72;
+        public const int MaxShapes = 256, MaxPeople = 48, MaxTraders = 24, MaxText = 96, MaxRouteShapes = 72;
 
         // shape kinds (the shader's; it also knows 7, a plain filled triangle): 8 is a triangle that fades away from its first corner;
         // 9 is an analytic circular FOV sector (apex, unit dir, radius px, cos half-angle)
@@ -319,10 +319,12 @@ namespace TimeLightMap
         static readonly LabelLayout Layout = new LabelLayout();
         static readonly PlaceLayout PlaceSpots = new PlaceLayout();      // where the place, trader and foe labels' texts go (round your people)
         static readonly FoeClusterer FoeGroups = new FoeClusterer();
-        static readonly float[] _foeX = new float[MaxHostiles], _foeY = new float[MaxHostiles];
-        static readonly bool[] _foeFight = new bool[MaxHostiles], _foeMove = new bool[MaxHostiles];
-        static readonly double[] _foeHx = new double[MaxHostiles], _foeHz = new double[MaxHostiles];
-        static int _foeCount;
+        readonly record struct Foe(long Key, float X, float Y, bool Fighting, bool Moving, double Dx, double Dz, bool Plotted = false);
+        static readonly List<Foe> Foes = new(128);
+        static readonly CrowdDots Crowd = new();
+        static readonly DotLayout Spacing = new();
+        static readonly Dictionary<long, (float X, float Y)> DotPositions = new(512);
+        static int _foeDots, _fixedTexts, _unplaced, _groupedFoes;
         static readonly Heading FoeWalk = new Heading();
         static readonly MovingNpcs Movers = new MovingNpcs();
         static readonly HashSet<long> TraderDots = new HashSet<long>();
@@ -332,6 +334,7 @@ namespace TimeLightMap
         {
             public float Px, Py, Dx, Dy, RadPx, DotR;
             public FovSide Side;
+            public long Key;
             public bool DrawDot;
             public double Score;
         }
@@ -437,34 +440,43 @@ namespace TimeLightMap
                 LastStealthActive = false;
                 LastSneakers = LastFovCones = LastRunArrows = _fovCount = _moverDots = 0;
                 TraderDots.Clear();
+                Foes.Clear();
+                Crowd.Begin();
+                DotPositions.Clear();
+                _unplaced = _groupedFoes = _foeDots = LastHostiles = 0;
                 Movers.BeginFrame();
                 if (v.Valid && rw >= 16 && rh >= 16 && v.Span > 0 && v.SpanZ > 0)
                 {
+                    Spacing.Begin(rw, rh, round ? _radius : 0);
                     int lay = Layers;
                     Context.Begin(Pack.HasCentre ? Pack.CentreX : v.Cx, Pack.HasCentre ? Pack.CentreZ : v.Cz);
                     PeopleLayout(v, rw, rh, lay, gameSeconds);
                     if (MapLayers.On(lay, MapLayers.Foes)) FoesCollect(host, v, rw, rh, gameSeconds);
-                    else { _foeCount = 0; LastHostiles = 0; LastFoeLabels = 0; FoeGroups.Clear(); }
+                    else { LastFoeLabels = 0; FoeGroups.Clear(); }
                     if (Fov != FovMode.Off || RunArrows) FovAndNpcLayer(host, v, rw, rh, gameSeconds);
 
                     // Reserve every unit dot before spending shapes on routes, labels, cones and arrows.
                     int each = 4 + (MapLayers.On(lay, MapLayers.Arrows) ? 2 : 0) + (MapLayers.On(lay, MapLayers.Hurt) ? 1 : 0);
                     int unitLimit = MaxShapes - Math.Min(_people * each, MaxShapes / 2);
-                    _limit = unitLimit - _foeCount - Movers.Count;
+                    // Keep room for fixed HUD marks even with a full squad and a saturated crowd.
+                    int maxBatches = Math.Min(CrowdDots.MaxShapes, unitLimit - 24);
+                    int batches = Math.Min(maxBatches, CrowdDots.Slots(Foes.Count + Movers.Count));
+                    _limit = unitLimit - batches - 12;
                     if (MapLayers.On(lay, MapLayers.Cone)) ConeLayer(cam, v, rw, rh);
                     DrawFovWedges();
                     if (MapLayers.On(lay, MapLayers.Route)) RouteLayer(v, rw, rh);
                     if (MapLayers.On(lay, MapLayers.Route) && _waypoints != null && WaypointError == null) WaypointLayer(v, rw, rh);
+                    _limit = unitLimit - batches;
                     if (MapLayers.On(lay, MapLayers.Scale)) ScaleBar(v, rw, rh);
                     if (MapLayers.On(lay, MapLayers.North)) North(v, rw, rh);
                     if (ShowClock || ShowCats || ShowSpeed) HudInfoLayer(host, rw, rh, lay);
                     Places(host, v, rw, rh, lay, gameSeconds, now);
+                    PlaceUnits(rw, rh, maxBatches * CrowdDots.PerShape);
+                    batches = CrowdDots.Slots(Crowd.Count);
+                    _limit = unitLimit - batches;
                     DrawUnitArrows(v, rw, rh);
                     if (_fovCount > 0) DrawFovForeground();
-                    _limit = unitLimit;
-                    DrawUnitDots();
-                    _limit = MaxShapes;
-                    PeopleDraw(v, rw, rh);
+                    PeopleDraw(v, rw, rh, batches);
                     if (ShowSquadBars) ReadSquadBarsLayer(host);
                     else _bars.Active = false;
                 }
@@ -650,6 +662,7 @@ namespace TimeLightMap
 
             static void Reserve(float x0, float y0, float x1, float y1)
             {
+                Spacing.Block(x0, y0, x1, y1);
                 Layout.AddObstacle(x0, y0, x1, y1);
                 PlaceSpots.AddObstacle(x0, y0, x1, y1);
             }
@@ -959,11 +972,18 @@ namespace TimeLightMap
             Context.Update(now);
             DrawContext(v, rw, rh);
             ReserveHud(v, rw, rh, lay);
+            _fixedTexts = _backCount;
+            PlaceSquad();
             var layout = Layout;
             if (layout.Count > 0) layout.Solve(rw, rh);
             for (int j = 0; j < _people; j++)
             {
-                float r = _dotR[j] + 3f;
+                if (_dotR[j] <= 0)
+                {
+                    if (_labelOf[j] >= 0) layout.Shown[_labelOf[j]] = false;
+                    continue;
+                }
+                float r = SquadRadius(j) + 3f;
                 pl.AddObstacle(_dotX[j] - r, _dotY[j] - r, _dotX[j] + r, _dotY[j] + r);
             }
             if (_sqNames)
@@ -1182,9 +1202,11 @@ namespace TimeLightMap
                         string name = CaptionText.TraderLabel(c.Name, sq?.Name);
                         long trackKey = c.SquadId != 0 ? (long)c.SquadId + 1_000_000_000L : Pack.KeyOf(c);
                         if (ShapeCount + 2 > _limit) continue;
-                        TraderDots.Add(Pack.KeyOf(c));
-                        AddTraderMarker(v, rw, rh, px, py, at.X, at.Z, trackKey, name, gameSeconds, arrows, ref labelCount);
-                        drawn++;
+                        if (AddTraderMarker(v, rw, rh, px, py, at.X, at.Z, trackKey, name, gameSeconds, arrows, ref labelCount))
+                        {
+                            TraderDots.Add(Pack.KeyOf(c));
+                            drawn++;
+                        }
                     }
                 }
 
@@ -1213,8 +1235,8 @@ namespace TimeLightMap
                             if (!Inside(px, py, rw, rh, 2f)) continue;
                             _seenTraderSquads.Add(sq.Id);
                             string name = CaptionText.TraderLabel(null, sq.Name);
-                            AddTraderMarker(v, rw, rh, px, py, at.X, at.Z, (long)sq.Id + 1_000_000_000L, name, gameSeconds, arrows, ref labelCount);
-                            drawn++;
+                            if (AddTraderMarker(v, rw, rh, px, py, at.X, at.Z, (long)sq.Id + 1_000_000_000L, name, gameSeconds, arrows, ref labelCount))
+                                drawn++;
                         }
                     }
                     catch { }
@@ -1227,17 +1249,18 @@ namespace TimeLightMap
             LastTraders = drawn;
         }
 
-        static void AddTraderMarker(in MapView v, float rw, float rh, float px, float py, double wx, double wz, long trackKey,
+        static bool AddTraderMarker(in MapView v, float rw, float rh, float px, float py, double wx, double wz, long trackKey,
             string name, double gameSeconds, bool arrows, ref int labelCount)
         {
             Context.Offer(Topic.Trader, wx, v.Cy, wz);
+            if (ShapeCount + 2 > _limit || !Spacing.Place(trackKey, ref px, ref py, 8.5f, 3)) return false;
             if (TraderWalk.Step(trackKey, wx, wz, gameSeconds, out double dx, out double dz) && arrows && ShapeCount + 4 <= _limit)
                 Arrow(v, px, py, 7.5f, dx, dz, PalTrader, rw, rh);
             Shape(Ring, px, py, 7.2f, 1.6f, 0f, PalTrader, 0f);
             Shape(Diamond, px, py, 5.0f, 0f, 0f, PalTrader, 0f);
             var pl = PlaceSpots;
             pl.AddObstacle(px - 8.5f, py - 8.5f, px + 8.5f, py + 8.5f);
-            if (labelCount >= PlaceLayout.Max || string.IsNullOrEmpty(name)) return;
+            if (labelCount >= PlaceLayout.Max || string.IsNullOrEmpty(name)) return true;
             if (!PlaceCaptions.TryGetValue(name, out string caption))
             {
                 if (PlaceCaptions.Count > 512) PlaceCaptions.Clear();
@@ -1251,6 +1274,7 @@ namespace TimeLightMap
             _placeText[labelCount] = caption;
             _placeStyle[labelCount] = StyleTrader;
             labelCount++;
+            return true;
         }
 
         /// <summary>A dark rounded pill behind a text (a wide line of the shader), so it reads on bright ground.</summary>
@@ -1285,12 +1309,12 @@ namespace TimeLightMap
             var all = host.Session?.CurrentSnapshot?.Characters;
             if (all != null)
             {
-                for (int pass = 0; pass < 2 && drawn < MaxHostiles; pass++)
+                for (int pass = 0; pass < 2; pass++)
                 {
                     bool fightersOnly = pass == 0;
                     // Active fighters are collected first. Without any, auto mode has no labels to build.
                     if (!fightersOnly && drawn == 0 && FoeLabels == FoeLabelMode.Auto) wantLabels = false;
-                    for (int i = 0; i < all.Count && drawn < MaxHostiles; i++)
+                    for (int i = 0; i < all.Count; i++)
                     {
                         var c = all[i];
                         if (c == null || c.IsPlayer) continue;
@@ -1303,11 +1327,8 @@ namespace TimeLightMap
                         at = Pack.DrawnPos(host, c);
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
                         v.ToPixel(at.X, float.IsFinite(at.Y) ? at.Y : Ground(v, at.X, at.Z), at.Z, rw, rh, out px, out py);
-                        if (!Inside(px, py, rw, rh, -5f)) continue;
+                        if (!Inside(px, py, rw, rh, 0f)) continue;
                         Context.Offer(c.FightsPlayer ? Topic.Fight : Topic.Hostiles, at.X, float.IsFinite(at.Y) ? at.Y : v.Cy, at.Z);
-                        _foeX[drawn] = px;
-                        _foeY[drawn] = py;
-                        _foeFight[drawn] = c.FightsPlayer;
                         bool moving = false;
                         double hx = 0, hz = 0;
                         if (trackRun)
@@ -1315,9 +1336,7 @@ namespace TimeLightMap
                             try { moving = FoeWalk.Step(Pack.KeyOf(c), at.X, at.Z, gameSeconds, out hx, out hz); }
                             catch (Exception e) { trackRun = RunArrowsFail(e); }
                         }
-                        _foeMove[drawn] = moving;
-                        _foeHx[drawn] = hx;
-                        _foeHz[drawn] = hz;
+                        Foes.Add(new(Pack.KeyOf(c), px, py, c.FightsPlayer, moving, hx, hz));
                         if (wantLabels)
                         {
                             string fname = null;
@@ -1333,7 +1352,6 @@ namespace TimeLightMap
                 try { FoeWalk.EndFrame(); }
                 catch (Exception e) { RunArrowsFail(e); }
             }
-            _foeCount = drawn;
             LastHostiles = drawn;
         }
 
@@ -1365,32 +1383,114 @@ namespace TimeLightMap
             LastFoeLabels = added;
         }
 
-        static void DrawUnitArrows(in MapView v, float rw, float rh)
+        // Account for the outer edge of both strokes drawn by PeopleDraw.
+        static float SquadRadius(int i) => DotLayout.SquadRadius(_dotR[i],
+            _sqHurt && _hurtOf[i] > 0, Pack.Who[_packOf[i]].Selected);
+
+        static void PlaceSquad()
         {
-            if (!RunArrows) return;
-            for (int i = 0; i < _foeCount && ShapeCount + 2 <= _limit; i++)
-                if (_foeMove[i])
-                    Arrow(v, _foeX[i], _foeY[i], _foeFight[i] ? 5.0f : 4.3f, _foeHx[i], _foeHz[i], PalHostile, rw, rh, countAsRun: true);
-            for (int i = 0; i < Movers.Count && ShapeCount + 2 <= _limit; i++)
+            for (int i = 0; i < _people; i++)
             {
-                var m = Movers[i];
-                if (!TraderDots.Contains(m.Key))
-                    Arrow(v, m.X, m.Y, 3.3f, m.Dx, m.Dz, m.Ally ? PalFovFriendEdge : PalFovNeutralEdge, rw, rh, countAsRun: true);
+                long key = Pack.KeyOf(Pack.Who[_packOf[i]]);
+                ref float x = ref _dotX[i], y = ref _dotY[i];
+                float r = SquadRadius(i);
+                if (!Spacing.Place(key, ref x, ref y, r, 8) &&
+                    !Spacing.Place(key, ref x, ref y, r, 10, avoidText: false))
+                {
+                    // A tiny map may not have space for the entire squad. Never stack the remainder.
+                    _unplaced++;
+                    _dotR[i] = 0;
+                    if (_packOf[i] < Pack.Squad || Pack.Squad == 0) LastSquad--;
+                    else LastOthers--;
+                }
+                else DotPositions[key] = (x, y);
+                int l = _labelOf[i];
+                if (l < 0) continue;
+                (Layout.DotX[l], Layout.DotY[l], Layout.DotR[l]) = (x, y, r);
             }
         }
 
-        static void DrawUnitDots()
+        static void PlaceUnits(float rw, float rh, int capacity)
         {
-            int before = ShapeCount;
-            for (int i = Movers.Count - 1; i >= 0; i--)
+            // Reserve the actual final names and place captions, including their rounded ends.
+            for (int i = 0; i < Layout.Count; i++)
+                if (Layout.Shown[i]) Spacing.Block(Layout.X[i] - LabelLayout.Cap, Layout.Y[i],
+                    Layout.X[i] + Layout.W[i] + LabelLayout.Cap, Layout.Y[i] + Layout.H[i]);
+            for (int i = _fixedTexts; i < _backCount; i++)
+            {
+                ref var t = ref _back[i];
+                Spacing.Block(t.X - LabelLayout.Cap, t.Y, t.X + t.W + LabelLayout.Cap, t.Y + t.H);
+            }
+
+            // Every on-map hostile contributes to context and faction counts. If the whole
+            // map is saturated, cover each occupied region before filling remaining slots.
+            int budget = capacity - Movers.Count;
+            bool dense = Foes.Count > budget;
+            ulong covered = 0;
+            if (dense)
+                for (int i = 0; i < Foes.Count; i++)
+                {
+                    var f = Foes[i];
+                    int cell = Math.Clamp((int)(f.X * 8 / rw), 0, 7) + 8 * Math.Clamp((int)(f.Y * 8 / rh), 0, 7);
+                    ulong bit = 1UL << cell;
+                    if ((covered & bit) != 0) continue;
+                    covered |= bit;
+                    PlaceFoe(f, budget);
+                    Foes[i] = f with { Plotted = true };
+                }
+
+            // Prioritize fighters, then runners, then idle enemies.
+            for (int pass = 0; pass < 3; pass++)
+                foreach (var f in Foes)
+                    if (!f.Plotted && (f.Fighting ? 0 : f.Moving ? 1 : 2) == pass)
+                        PlaceFoe(f, budget);
+            _foeDots = Crowd.Count;
+            _groupedFoes = Crowd.Grouped;
+            for (int i = 0; i < Movers.Count; i++)
             {
                 var m = Movers[i];
-                if (!TraderDots.Contains(m.Key))
-                    Shape(Disc, m.X, m.Y, 3.3f, 0f, 0f, m.Ally ? PalFovFriendEdge : PalFovNeutralEdge, 0f);
+                if (TraderDots.Contains(m.Key)) continue;
+                int before = Crowd.Count;
+                PlaceNpc(m.Key, m.X, m.Y, m.Ally ? CrowdDots.Ally : CrowdDots.Neutral, m.Dx, m.Dz, capacity);
+                // An FOV anchor must not draw a second copy of a grouped mover.
+                if (before == Crowd.Count) DotPositions[m.Key] = (float.NaN, float.NaN);
             }
-            _moverDots = ShapeCount - before;
-            for (int i = _foeCount - 1; i >= 0; i--)
-                Shape(Disc, _foeX[i], _foeY[i], _foeFight[i] ? 5.0f : 4.3f, 0f, 0f, PalHostile, 0f);
+            _moverDots = Crowd.Count - _foeDots;
+        }
+
+        static void PlaceFoe(in Foe f, int budget) =>
+            PlaceNpc(f.Key, f.X, f.Y, f.Fighting ? CrowdDots.Fighter : CrowdDots.Hostile,
+                f.Moving ? f.Dx : 0, f.Moving ? f.Dz : 0, budget);
+
+        static void PlaceNpc(long key, float x, float y, int style, double dx, double dz, int budget)
+        {
+            float r = style == CrowdDots.Fighter ? 5f : style == CrowdDots.Hostile ? 4.3f : 3.3f;
+            if (Crowd.Count >= budget || !Spacing.Place(key, ref x, ref y, r, 3))
+            {
+                // A compact crowd is more accurate than shifting a dot far across the map.
+                if (Crowd.Merge(x, y, style, Crowd.Count >= budget ? float.MaxValue : 48f)) return;
+                if (Crowd.Count >= budget || !Spacing.Place(key, ref x, ref y, r, 6))
+                {
+                    if (Crowd.Merge(x, y, style, float.MaxValue)) return;
+                    if (Crowd.Count >= budget || !Spacing.Place(key, ref x, ref y, r, 8)) { _unplaced++; return; }
+                }
+            }
+            DotPositions[key] = (x, y);
+            Crowd.Add(x, y, style, dx, dz, _rw, _rh);
+        }
+
+        static void DrawUnitArrows(in MapView v, float rw, float rh)
+        {
+            if (!RunArrows) return;
+            for (int i = 0; i < Crowd.Count && ShapeCount + 2 <= _limit; i++)
+            {
+                ref var d = ref Crowd.Items[i];
+                if (d.Dx == 0 && d.Dz == 0) continue;
+                float r = d.Style == CrowdDots.Fighter ? 5f : d.Style == CrowdDots.Hostile ? 4.3f : 3.3f;
+                float pal = d.Style <= CrowdDots.Fighter ? PalHostile :
+                    d.Style == CrowdDots.Ally ? PalFovFriendEdge : PalFovNeutralEdge;
+                Arrow(v, d.X, d.Y, r, d.Dx, d.Dz, pal, rw, rh, countAsRun: true);
+            }
         }
 
         static bool RunArrowsFail(Exception e)
@@ -1531,6 +1631,7 @@ namespace TimeLightMap
                         RadPx = radPx,
                         DotR = hostile ? (c.FightsPlayer ? 5.0f : 4.3f) : 3.3f,
                         Side = side,
+                        Key = Pack.KeyOf(c),
                         DrawDot = !hostile && !c.IsTrader,
                         Score = score,
                     });
@@ -1560,6 +1661,7 @@ namespace TimeLightMap
                         RadPx = radPx,
                         DotR = i == 0 ? 6f : 5f,
                         Side = FovSide.Friendly,
+                        Key = Pack.KeyOf(p),
                         DrawDot = false,
                         Score = UnitFov.PriorityScore(FovSide.Friendly, distSq),
                     });
@@ -1634,7 +1736,14 @@ namespace TimeLightMap
             bool drawPointer = FovLook == FovStyle.Arrow || FovLook == FovStyle.Both;
             for (int i = 0; i < _fovCount; i++)
             {
-                ref readonly var it = ref _fovItems[i];
+                var it = _fovItems[i];
+                if (DotPositions.TryGetValue(it.Key, out var spot))
+                {
+                    if (!float.IsFinite(spot.X)) continue;
+                    (it.Px, it.Py) = spot;
+                    it.DrawDot = false;
+                }
+                else if (it.DrawDot && !Spacing.Place(it.Key, ref it.Px, ref it.Py, it.DotR, 3)) continue;
                 float edgePal = FovEdgePal(it.Side);
                 if (drawPointer)
                 {
@@ -1958,12 +2067,12 @@ namespace TimeLightMap
         /// <summary>Your people as PeopleLayout placed them (the layout comes first so the place labels can keep off it):
         /// leader lines, arrows, hurt rings and selection rings first, then the dots with each name on a dark bar. The dots and
         /// the names are what matter most: the others stop short of the shapes they need.</summary>
-        static void PeopleDraw(in MapView v, float rw, float rh)
+        static void PeopleDraw(in MapView v, float rw, float rh, int batches)
         {
             var layout = Layout;
             bool names = _sqNames, arrows = _sqArrows, hurt = _sqHurt;
             int k = _people;
-            int must = k + (names ? layout.Count : 0);
+            int must = k + (names ? layout.Count : 0) + batches;
             _limit = Math.Max(ShapeCount, MaxShapes - must);
 
             if (names)
@@ -1978,9 +2087,10 @@ namespace TimeLightMap
                 }
             if (arrows)
                 for (int j = 0; j < k; j++)      // under the dots
-                    if (_walking[j]) Arrow(v, _dotX[j], _dotY[j], _dotR[j], _walkX[j], _walkZ[j], DotPalette(j), rw, rh);
+                    if (_dotR[j] > 0 && _walking[j] && ShapeCount + 2 <= _limit) Arrow(v, _dotX[j], _dotY[j], _dotR[j], _walkX[j], _walkZ[j], DotPalette(j), rw, rh);
             for (int j = 0; j < k; j++)
             {
+                if (_dotR[j] <= 0) continue;
                 int level = hurt ? _hurtOf[j] : 0;
                 if (level > 0)
                 {
@@ -1991,8 +2101,10 @@ namespace TimeLightMap
                     Shape(Ring, _dotX[j], _dotY[j], _dotR[j] + (level > 0 ? 7f : 4.5f), 2f, 0f, PalRing, 0f);
             }
             _limit = MaxShapes;
+            ShapeCount = Crowd.Write(Shapes, ShapeCount);
             for (int j = k - 1; j >= 0; j--)      // the first (the leader) last: on top
             {
+                if (_dotR[j] <= 0) continue;
                 var c = Pack.Who[_packOf[j]];
                 bool out_ = c.Body is { } body && (body.Unconscious || body.Coma);
                 Shape(out_ ? Hollow : Disc, _dotX[j], _dotY[j], _dotR[j], 2.2f, 0f, DotPalette(j), 0f);
@@ -2198,6 +2310,7 @@ namespace TimeLightMap
             TraderWalk.Clear();
             FoeWalk.Clear();
             Movers.Clear();
+            Spacing.Forget();
             Layout.Forget();
             PlaceSpots.Forget();
         }
@@ -2265,6 +2378,7 @@ namespace TimeLightMap
                     if (on)
                     {
                         Error = null;
+                        Spacing.Forget();
                         Layout.Forget();
                         PlaceSpots.Forget();
                         On = true;
@@ -2450,6 +2564,11 @@ namespace TimeLightMap
         {
             sb.Append("{\"on\":").Append(On ? "true" : "false");
             sb.Append(",\"squad\":").Append(LastSquad).Append(",\"others\":").Append(LastOthers).Append(",\"hostiles\":").Append(LastHostiles);
+            sb.Append(",\"hostileDots\":").Append(_foeDots)
+              .Append(",\"groupedHostiles\":").Append(_groupedFoes)
+              .Append(",\"shiftedDots\":").Append(Spacing.Shifted)
+              .Append(",\"groupedUnits\":").Append(Crowd.Grouped)
+              .Append(",\"unplacedDots\":").Append(_unplaced);
             sb.Append(",\"shapes\":").Append(ShapeCount).Append(",\"texts\":").Append(LastTexts);
             sb.Append(",\"textScale\":").Append(MapMath.Num(TextScale, "0.##"));
             // the layers, the cone of the last frame, the arrows, routes and hurt rings drawn in it

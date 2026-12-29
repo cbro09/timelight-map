@@ -1,4 +1,4 @@
-TimeLight Map 1.13.3
+TimeLight Map 1.13.4
 ====================
 
 A live 3D map in a corner of the game window, for MeitouClient.
@@ -53,7 +53,7 @@ INSTALL
      N shows and hides it, Shift+N makes it big, = and - zoom.
 
   The game's log output then has the line:
-         mod       timelight-map: TimeLight Map 1.13.3 ready: ... patches, 0 failed; ...
+         mod       timelight-map: TimeLight Map 1.13.4 ready: ... patches, 0 failed; ...
 
   To remove the mod: untick it, or delete the folder. The mod keeps no data in your saves. The game itself notes
   which code mods a save was made with and tells you once when that list has changed; the save loads either way.
@@ -313,7 +313,10 @@ KNOWN LIMITS
   - A hurt ring goes by the worse of a character's blood and their most hurt body part: orange below 60 %, red below 30 %.
   - Town and place names come from the game's own map knowledge: a place appears once discovered, under its
     "unexplored" name until you have visited it. Nests and camps are not named. Zoomed out beyond 2 km, only towns.
-  - Up to 48 of your people (40 with names), 48 hostiles and 64 moving allies or neutrals can appear.
+  - Nearby dots spread apart on the map. The dots can be offset from the exact positions, especially
+    when zoomed out. All on-map hostiles count toward reports. The map can draw up to 384 non-player
+    dots, with fewer slots when a large squad needs room. A white center means several units share a dot.
+    Up to 48 of your people (40 with names) and 64 moving allies or neutrals can appear.
     When there are more movers the nearest to the map center stay visible. Direction arrows may disappear
     before dots on a crowded map. Up to 48 place labels can appear. A label with no free room is
     not drawn (its diamond stays). On a round map, text that would cross the circle's edge is left out.

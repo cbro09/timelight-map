@@ -15,6 +15,7 @@
   <ItemGroup>
     <Compile Include="Program.cs;MapLayerChecks.cs;PlaceChecks.cs;PrefsChecks.cs;PublicChecks.cs;V130Checks.cs" />
     <Compile Include="..\MapMath.cs" Link="MapMath.cs" />
+    <Compile Include="..\DotLayout.cs" Link="DotLayout.cs" />
     <Compile Include="..\MarkTiles.cs" Link="MarkTiles.cs" />
     <Compile Include="..\MapContext.cs" Link="MapContext.cs" />
     <Compile Include="..\MapPrefs.cs" Link="MapPrefs.cs" />

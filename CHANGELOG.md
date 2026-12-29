@@ -2,6 +2,12 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.13.4 (2026-12-29)
+
+- Space unit dots apart, including injury and selection rings. Squad labels and direction arrows follow their markers.
+- Count all visible hostiles for map reports and faction labels. The old 48-hostile cutoff is gone.
+- Pack three dots into each drawing slot. Very dense groups share a white-centered marker when there is no room for separate dots.
+
 ## 1.13.3 (2026-12-28)
 
 - Squad names now move around the current alert, compass, scale and other labels. If no clear spot remains, the unit dot stays visible and its name returns when space opens.

@@ -1557,15 +1557,12 @@ namespace TimeLightMap
     /// Faction classification is done once per marker, outside the pairwise grouping loop.</summary>
     internal sealed class FoeClusterer
     {
-        public const int MaxPoints = 48, MaxClusters = 16;
+        public const int MaxClusters = 16;
         public const float ClusterPx = 75f;
-
-        public int PointCount;
-        readonly float[] _px = new float[MaxPoints], _py = new float[MaxPoints];
-        readonly int[] _factionId = new int[MaxPoints];
-        readonly string[] _factionName = new string[MaxPoints], _unitName = new string[MaxPoints];
-        readonly bool[] _generic = new bool[MaxPoints];
-        readonly bool[] _fighting = new bool[MaxPoints], _used = new bool[MaxPoints];
+        readonly record struct Point(float X, float Y, int Faction, string Name, string Unit, bool Generic, bool Fighting);
+        readonly List<Point> _points = new(128);
+        bool[] _used = new bool[128];
+        public int PointCount => _points.Count;
 
         public int ClusterCount;
         public readonly float[] CX = new float[MaxClusters], CY = new float[MaxClusters];
@@ -1576,60 +1573,55 @@ namespace TimeLightMap
 
         public void Clear()
         {
-            PointCount = 0;
+            _points.Clear();
             ClusterCount = 0;
         }
 
         public void Add(float px, float py, int factionId, string factionName, string unitName, bool fighting)
         {
-            if (PointCount >= MaxPoints || !float.IsFinite(px) || !float.IsFinite(py)) return;
-            int i = PointCount++;
-            _px[i] = px;
-            _py[i] = py;
-            _factionId[i] = factionId;
-            _factionName[i] = factionName;
-            _unitName[i] = unitName?.Trim();
-            _generic[i] = factionId < 0 || CaptionText.IsGenericFoeFaction(factionName);
-            _fighting[i] = fighting;
+            if (!float.IsFinite(px) || !float.IsFinite(py)) return;
+            _points.Add(new(px, py, factionId, factionName, unitName?.Trim(),
+                factionId < 0 || CaptionText.IsGenericFoeFaction(factionName), fighting));
         }
 
         public void Build(FoeLabelMode mode)
         {
             ClusterCount = 0;
             if (mode == FoeLabelMode.Off || PointCount == 0) return;
-            Array.Clear(_used, 0, PointCount);
+            if (_used.Length < PointCount) _used = new bool[_points.Capacity];
+            else Array.Clear(_used, 0, PointCount);
             float r2 = ClusterPx * ClusterPx;
             for (int i = 0; i < PointCount && ClusterCount < MaxClusters; i++)
             {
-                if (_used[i]) continue;
+                if (_used[i] || (mode == FoeLabelMode.Auto && !_points[i].Fighting)) continue;
                 _used[i] = true;
-                float sumX = _px[i], sumY = _py[i];
+                float sumX = _points[i].X, sumY = _points[i].Y;
                 int n = 1;
-                bool fight = _fighting[i];
-                int fid = _factionId[i];
-                string fname = _factionName[i], uname = _unitName[i];
+                bool fight = _points[i].Fighting;
+                int fid = _points[i].Faction;
+                string fname = _points[i].Name, uname = _points[i].Unit;
 
                 // Absorb nearby members of the same faction/type (one-pass centroid-aware cluster)
-                for (int j = i + 1; j < PointCount; j++)
+                for (int j = mode == FoeLabelMode.Auto ? 0 : i + 1; j < PointCount; j++)
                 {
                     if (_used[j]) continue;
-                    if (_generic[i] != _generic[j]) continue;
-                    if (_generic[i] ? !string.Equals(uname, _unitName[j], StringComparison.OrdinalIgnoreCase)
-                                    : fid != _factionId[j]) continue;
+                    if (_points[i].Generic != _points[j].Generic) continue;
+                    if (_points[i].Generic ? !string.Equals(uname, _points[j].Unit, StringComparison.OrdinalIgnoreCase)
+                                    : fid != _points[j].Faction) continue;
                     float cx = sumX / n, cy = sumY / n;
-                    float dx = _px[j] - cx, dy = _py[j] - cy;
+                    float dx = _points[j].X - cx, dy = _points[j].Y - cy;
                     if (dx * dx + dy * dy > r2) continue;
                     _used[j] = true;
-                    sumX += _px[j];
-                    sumY += _py[j];
+                    sumX += _points[j].X;
+                    sumY += _points[j].Y;
                     n++;
-                    if (_fighting[j])
+                    if (_points[j].Fighting)
                     {
-                        if (!fight && !string.IsNullOrWhiteSpace(_unitName[j])) uname = _unitName[j];
+                        if (!fight && !string.IsNullOrWhiteSpace(_points[j].Unit)) uname = _points[j].Unit;
                         fight = true;
                     }
-                    if (string.IsNullOrWhiteSpace(fname) && !string.IsNullOrWhiteSpace(_factionName[j])) fname = _factionName[j];
-                    if (string.IsNullOrWhiteSpace(uname) && !string.IsNullOrWhiteSpace(_unitName[j])) uname = _unitName[j];
+                    if (string.IsNullOrWhiteSpace(fname) && !string.IsNullOrWhiteSpace(_points[j].Name)) fname = _points[j].Name;
+                    if (string.IsNullOrWhiteSpace(uname) && !string.IsNullOrWhiteSpace(_points[j].Unit)) uname = _points[j].Unit;
                 }
 
                 if (mode == FoeLabelMode.Auto && !fight) continue;

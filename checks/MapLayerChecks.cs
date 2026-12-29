@@ -123,6 +123,7 @@ static class MapLayerChecks
         ContextChecks();
         LabelClearanceChecks();
         TileLists();
+        CrowdChecks();
         Cone();
         ConeAgainstTheCamera();
         Walking();
@@ -141,6 +142,115 @@ static class MapLayerChecks
             EyeX = tx + Math.Cos(p) * Math.Sin(y) * distance, EyeY = ty + Math.Sin(p) * distance, EyeZ = tz + Math.Cos(p) * Math.Cos(y) * distance,
             Yaw = y, Pitch = p, Fov = fovDeg * Math.PI / 180, Aspect = aspect, Valid = true,
         };
+    }
+
+    static void CrowdChecks()
+    {
+        var grid = new DotLayout();
+        var squad = new List<(float x, float y)>();
+        bool spaced = true, steady = true, bounded = true;
+        for (int frame = 0; frame < 2; frame++)
+        {
+            grid.Begin(374, 374, 186.5f);
+            grid.Block(107, 47, 233, 72);
+            for (int i = 0; i < 48; i++)
+            {
+                float x = 187, y = 187;
+                spaced &= grid.Place(i, ref x, ref y, 5, 8);
+                if (frame == 0)
+                {
+                    foreach (var p in squad)
+                        spaced &= (x - p.x) * (x - p.x) + (y - p.y) * (y - p.y) >= 13 * 13;
+                    squad.Add((x, y));
+                }
+                else steady &= (x, y) == squad[i];
+            }
+        }
+        Check(spaced && grid.Shifted == 47, "48 coincident squad dots separate without stacking");
+        Check(steady && squad[0] == (187, 187), "leader stays at its anchor and a still crowd does not shuffle");
+        float px = 187, py = 60;
+        Check(grid.Place(99, ref px, ref py, 5, 5) && (py <= 39 || py >= 80), "move markers clear of the alert banner");
+        grid.Begin(200, 200, 99.5f);
+        px = 0; py = 100;
+        Check(grid.Place(1, ref px, ref py, 5, 3) && px >= 8, "rim markers tuck inside a resized circle");
+        grid.Begin(200, 200, 0);
+        px = 4; py = 4;
+        Check(grid.Place(1, ref px, ref py, 5, 3) && px >= 8 && py >= 8, "square corner remains visible");
+        px = float.NaN;
+        Check(!grid.Place(2, ref px, ref py, 5, 3), "invalid coordinates never enter the dot grid");
+
+        float outer = DotLayout.SquadRadius(6, true, true);
+        Check(outer == 14f && DotLayout.SquadRadius(5, true, false) == 9.1f &&
+            DotLayout.SquadRadius(5, false, true) == 10.5f && DotLayout.SquadRadius(5, false, false) == 5,
+            "squad spacing includes the outermost selection or injury stroke");
+        grid.Begin(374, 374, 186.5f);
+        grid.Occupy(95, 187, outer);
+        Check(!grid.Clear(121, 187, outer) && grid.Clear(126, 187, outer),
+            "outer rings stay separate across cell boundaries");
+        grid.Begin(374, 374, 186.5f);
+        bool ringsFit = true;
+        for (int i = 0; i < 48; i++)
+        {
+            float sx = 187, sy = 187;
+            ringsFit &= grid.Place(i, ref sx, ref sy, outer, 8);
+        }
+        Check(ringsFit, "48 selected and injured members fit in a circular map");
+        var random = new Random(1134);
+        for (int frame = 0; frame < 60; frame++)
+        {
+            int side = random.Next(250, 751);
+            float mid = side * .5f, rad = frame % 2 == 0 ? mid - .5f : 0;
+            grid.Begin(side, side, rad);
+            var placed = new List<(float x, float y, float r)>();
+            for (int i = 0; i < 300; i++)
+            {
+                float x = random.Next(0, side), y = random.Next(0, side), r = random.Next(3, 9);
+                if (!grid.Place(i, ref x, ref y, r, 3)) continue;
+                bounded &= x >= r && y >= r && x <= side - r && y <= side - r;
+                if (rad > 0) bounded &= (x - mid) * (x - mid) + (y - mid) * (y - mid) <= (rad - r) * (rad - r);
+                foreach (var p in placed)
+                    spaced &= (x - p.x) * (x - p.x) + (y - p.y) * (y - p.y) >= (r + p.r + 3) * (r + p.r + 3);
+                placed.Add((x, y, r));
+            }
+            bounded &= placed.Count > 100;
+        }
+        Check(bounded && spaced, "mixed dot radii stay separated across cell boundaries, map shapes and resizes");
+
+        var foes = new FoeClusterer();
+        for (int i = 0; i < 513; i++) foes.Add(64, 64, 17, "Raiders", "Scout", i == 0);
+        foes.Build(FoeLabelMode.Auto);
+        Check(foes.PointCount == 513 && foes.ClusterCount == 1 && foes.Count[0] == 513 && foes.Label[0] == "Raiders x513",
+            "all visible enemies contribute to the faction count beyond the old cap");
+        foes.Clear();
+        foes.Build(FoeLabelMode.On);
+        Check(foes.PointCount == 0 && foes.ClusterCount == 0, "no stale enemies on the next frame");
+
+        var crowd = new CrowdDots();
+        var shapes = new float[256 * 8];
+        var tiles = new MarkTiles();
+        crowd.Begin();
+        crowd.Add(98, 95, CrowdDots.Hostile, 0, 0, 800, 800);
+        crowd.Add(99, 98, CrowdDots.Fighter, 0, 0, 800, 800);
+        crowd.Add(790, 790, CrowdDots.Neutral, 0, 0, 800, 800);
+        Check(crowd.Merge(98, 95, CrowdDots.Hostile, 20) && !crowd.Merge(98, 95, CrowdDots.Ally, 20),
+            "overflow merges with a nearby compatible marker only");
+        int n = crowd.Write(shapes, 0);
+        tiles.Build(shapes, n, 800, 800);
+        Check(n == 1 && shapes[4] == CrowdDots.Kind && shapes[6] == 0x392 && shapes[5] == 790 && shapes[7] == 790,
+            "three marker styles and the shared-dot flag round trip in one slot");
+        Check(tiles.Data[0] == 1 && tiles.Data[1] == 1 && tiles.Data[9] == 1 && tiles.Data[63] == 1 && tiles.Data[36] == 0,
+            "packed dots touch all required tiles once and skip distant tiles between them");
+        crowd.Begin();
+        for (int i = 0; i < CrowdDots.Capacity; i++) crowd.Add(i, 1, CrowdDots.Fighter, 0, 0, 800, 800);
+        for (int i = 0; i < 616; i++) crowd.Merge(i, 1, CrowdDots.Hostile, float.MaxValue);
+        n = crowd.Write(shapes, 128);
+        int total = 0;
+        for (int i = 0; i < crowd.Count; i++) total += crowd.Items[i].Members;
+        Check(total == 1000 && crowd.Grouped == 616 && n == 256, "one thousand enemies accounted for inside the GPU budget");
+        crowd.Begin();
+        crowd.Add(22, 24, CrowdDots.Ally, 0, 0, 100, 100);
+        Check(crowd.Write(shapes, 0) == 1 && shapes[6] == CrowdDots.Ally && crowd.Grouped == 0,
+            "partial batches reset unused styles and group counts");
     }
 
     static void TileLists()

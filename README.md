@@ -9,6 +9,9 @@ Squad HP & Fed bars, Day/Clock, Cats, and Game Speed widgets.
 **Moving units** appear in amber for neutrals and cyan for allies, even outside stealth. Hostiles stay red.
 Use the Running arrows setting to toggle these movement markers. Crowded maps keep unit dots ahead of arrows.
 
+**Crowded fights** can show more than 48 hostiles. Dots spread apart to leave room for injury and selection rings.
+A white center means several nearby units share a marker. Zoom in to give them more room.
+
 Squad names move around alerts and other labels. If a name cannot fit, the unit dot stays visible until there is room for the name again.
 
 **Map updates** highlight a location and show its distance and compass bearing from your squad. Auto keeps urgent
