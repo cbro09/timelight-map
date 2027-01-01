@@ -50,6 +50,9 @@ static class Program
         at = _passed;
         V130Checks.Run(Check);
         Console.WriteLine("new in 1.3.0 (words, keys, round and big map, config file round trip, routes, hurt, round labels, big follow): " + (_passed - at));
+        at = _passed;
+        ClansChecks.Run(Check);
+        Console.WriteLine("clans viewer state (cats, faction, standings, single-player fallback): " + (_passed - at));
         Console.WriteLine(_failed == 0 ? "ALL " + _passed + " CHECKS PASSED" : _failed + " FAILED, " + _passed + " passed");
         return _failed == 0 ? 0 : 1;
     }

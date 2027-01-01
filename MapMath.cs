@@ -2067,4 +2067,57 @@ namespace TimeLightMap
             return baseWeight - Math.Min(dist, 900_000.0);
         }
     }
+
+    /// <summary>Resolves the local viewer's own clan state (Cats balance, faction index, and faction standing) from a
+    /// snapshot's SeatView/Standings first, falling back to single-player local world state only when no viewer entry
+    /// is present. Safe for dedicated-server Clans mode where Seat 0 is an empty ghost faction and replicas have no
+    /// LocalWorld.</summary>
+    internal static class ViewerState
+    {
+        public static bool ResolveCats(bool hasViewer, int viewerFaction, bool viewerExists, long viewerMoney,
+            bool hasLocalPlayer, long localPlayerMoney, out long money)
+        {
+            if (hasViewer && viewerExists && viewerFaction >= 0)
+            {
+                money = viewerMoney;
+                return true;
+            }
+            if (hasViewer && viewerFaction >= 0)
+            {
+                // Explicit viewer for a ghost/empty/dissolved clan: never leak Seat 0's purse.
+                money = 0;
+                return false;
+            }
+            if (hasLocalPlayer)
+            {
+                money = localPlayerMoney;
+                return true;
+            }
+            money = 0;
+            return false;
+        }
+
+        public static int ResolveFaction(bool hasViewer, int viewerFaction, int fallbackPlayerFaction) =>
+            hasViewer && viewerFaction >= 0 ? viewerFaction : fallbackPlayerFaction;
+
+        public static void ResolveStanding(bool hasStanding, bool standingHostile, bool standingAlly,
+            bool hasRelations, bool relHostile, bool relAlly, out bool hostile, out bool ally)
+        {
+            if (hasStanding)
+            {
+                hostile = standingHostile;
+                ally = !standingHostile && standingAlly;
+                return;
+            }
+            if (hasRelations)
+            {
+                hostile = relHostile;
+                ally = !relHostile && relAlly;
+                return;
+            }
+            hostile = false;
+            ally = false;
+        }
+    }
 }
+

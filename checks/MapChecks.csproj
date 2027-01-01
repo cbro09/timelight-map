@@ -13,7 +13,7 @@
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;MapLayerChecks.cs;PlaceChecks.cs;PrefsChecks.cs;PublicChecks.cs;V130Checks.cs" />
+    <Compile Include="Program.cs;MapLayerChecks.cs;PlaceChecks.cs;PrefsChecks.cs;PublicChecks.cs;V130Checks.cs;ClansChecks.cs" />
     <Compile Include="..\MapMath.cs" Link="MapMath.cs" />
     <Compile Include="..\DotLayout.cs" Link="DotLayout.cs" />
     <Compile Include="..\MarkTiles.cs" Link="MarkTiles.cs" />

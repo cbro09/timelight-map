@@ -751,6 +751,7 @@ namespace TimeLightMap
         static void HudInfo(GameHost host, float rw, float rh, int lay)
         {
             var session = host.Session;
+            var snapshot = session?.CurrentSnapshot;
             var world = host.LocalWorld;
             bool scaleOn = MapLayers.On(lay, MapLayers.Scale);
             float scaleY = ChromeY(rh);
@@ -771,7 +772,7 @@ namespace TimeLightMap
                         clockShort = MapMath.FormatClock(world.GameHours, includeTimeWord: false);
                     }
                 }
-                string catsText = ShowCats && world?.Player != null ? MapMath.FormatCats(world.Player.Money) : "";
+                string catsText = ShowCats && ReadViewerCats(snapshot, world, out long cats) ? MapMath.FormatCats(cats) : "";
                 string line = (!string.IsNullOrEmpty(clockLong) && !string.IsNullOrEmpty(catsText))
                     ? clockLong + "  " + catsText
                     : !string.IsNullOrEmpty(clockLong) ? clockLong : catsText;
@@ -807,6 +808,79 @@ namespace TimeLightMap
                     Text(sp, sx, sy, sw, sh, StyleChrome);
                 }
             }
+        }
+
+        // Kept non-inlined so an older game build lacking WorldSnapshot.Viewer/Standings degrades cleanly.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static bool ReadViewerCats(WorldSnapshot snapshot, World world, out long money)
+        {
+            bool hasViewer = false;
+            int viewerFaction = -1;
+            bool viewerExists = false;
+            long viewerMoney = 0;
+            try
+            {
+                if (snapshot?.Viewer is { } viewer)
+                {
+                    hasViewer = true;
+                    viewerFaction = viewer.Faction;
+                    viewerExists = viewer.Exists;
+                    viewerMoney = viewer.Money;
+                }
+            }
+            catch (MissingMemberException) { }
+            catch (TypeLoadException) { }
+
+            var localPlayer = world?.Player;
+            return ViewerState.ResolveCats(hasViewer, viewerFaction, viewerExists, viewerMoney,
+                localPlayer != null, localPlayer?.Money ?? 0, out money);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static int ReadViewerFaction(WorldSnapshot snapshot, Meitou.Simulation.Population.PopulationData pop)
+        {
+            bool hasViewer = false;
+            int viewerFaction = -1;
+            try
+            {
+                if (snapshot?.Viewer is { } viewer)
+                {
+                    hasViewer = true;
+                    viewerFaction = viewer.Faction;
+                }
+            }
+            catch (MissingMemberException) { }
+            catch (TypeLoadException) { }
+
+            int fallback = pop != null ? pop.PlayerFaction : -1;
+            return ViewerState.ResolveFaction(hasViewer, viewerFaction, fallback);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void ReadViewerStanding(WorldSnapshot snapshot, FactionRelations relations, int targetFaction,
+            int viewerFaction, out bool hostile, out bool ally)
+        {
+            bool hasStanding = false;
+            bool standingHostile = false;
+            bool standingAlly = false;
+            try
+            {
+                var standings = snapshot?.Standings;
+                if (standings != null && targetFaction >= 0 && targetFaction < standings.Count)
+                {
+                    var st = standings[targetFaction];
+                    hasStanding = true;
+                    standingHostile = st.Hostile;
+                    standingAlly = st.Ally;
+                }
+            }
+            catch (MissingMemberException) { }
+            catch (TypeLoadException) { }
+
+            bool hasRelations = !hasStanding && relations != null && viewerFaction >= 0 && targetFaction >= 0;
+            bool relHostile = hasRelations && relations.IsHostile(targetFaction, viewerFaction);
+            bool relAlly = hasRelations && !relHostile && relations.IsAlly(targetFaction, viewerFaction);
+            ViewerState.ResolveStanding(hasStanding, standingHostile, standingAlly, hasRelations, relHostile, relAlly, out hostile, out ally);
         }
 
         /// <summary>Computes the active squad's average HP %, Down count, and organic Fed % for the docked bar panel.</summary>
@@ -1214,7 +1288,7 @@ namespace TimeLightMap
                 if (squads != null && drawn < MaxTraders)
                 {
                     var pop = host.PopData;
-                    int playerFaction = pop != null ? pop.PlayerFaction : -1;
+                    int playerFaction = ReadViewerFaction(snapshot, pop);
                     var relations = pop?.Relations;
                     try
                     {
@@ -1227,7 +1301,8 @@ namespace TimeLightMap
                                 continue;
                             if (sq.Shop.Building != null || !string.IsNullOrEmpty(sq.AssignedHome)) continue;
                             if (sq.Members == null || sq.Members.Count == 0) continue;
-                            if (relations != null && playerFaction >= 0 && sq.Faction >= 0 && relations.IsHostile(sq.Faction, playerFaction))
+                            ReadViewerStanding(snapshot, relations, sq.Faction, playerFaction, out bool sqHostile, out _);
+                            if (sqHostile)
                                 continue;
                             var at = sq.Position;
                             if (!float.IsFinite(at.X) || !float.IsFinite(at.Z) || !KnownPlaces.Near(v, at.X, at.Z)) continue;
@@ -1561,10 +1636,11 @@ namespace TimeLightMap
             double anchorX = sneakers > 0 ? _sneakX[0] : (Pack.HasCentre ? Pack.CentreX : v.Cx);
             double anchorZ = sneakers > 0 ? _sneakZ[0] : (Pack.HasCentre ? Pack.CentreZ : v.Cz);
 
+            var snapshot = host.Session?.CurrentSnapshot;
             var pop = host.PopData;
-            int playerFaction = pop != null ? pop.PlayerFaction : -1;
+            int playerFaction = ReadViewerFaction(snapshot, pop);
             var relations = pop?.Relations;
-            var all = host.Session?.CurrentSnapshot?.Characters;
+            var all = snapshot?.Characters;
 
             if (all != null)
             {
@@ -1583,10 +1659,9 @@ namespace TimeLightMap
                     bool foe = MovingNpcs.IsFoe(c.HostileToPlayer, c.FightsPlayer);
                     bool wantRun = trackNpcRun && !foe;
                     if (!showFov && !wantRun) continue;
-                    bool hostile = foe
-                        || (showFov && relations != null && playerFaction >= 0 && c.Faction >= 0 && relations.IsHostile(c.Faction, playerFaction));
-                    bool ally = !hostile && relations != null && playerFaction >= 0 && c.Faction >= 0
-                        && relations.IsAlly(c.Faction, playerFaction);
+                    ReadViewerStanding(snapshot, relations, c.Faction, playerFaction, out bool relHostile, out bool relAlly);
+                    bool hostile = foe || (showFov && relHostile);
+                    bool ally = !hostile && relAlly;
 
                     bool wantFov = showFov && (hostile || ally || stealthActive);
                     if (!wantFov && !wantRun) continue;
